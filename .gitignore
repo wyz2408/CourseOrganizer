@@ -1,0 +1,13 @@
+**/bin/
+**/obj/
+.vs/
+artifacts/
+Data/
+*.user
+*.suo
+
+# Local caches and generated audit reports
+__pycache__/
+*.pyc
+/docs/static-check.json
+/docs/v034-static-audit.json

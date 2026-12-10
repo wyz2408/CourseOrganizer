@@ -1,0 +1,9 @@
+{
+  "src/CourseOrganizer.Core/FileEngine.cs": "ebe833157e7b0480356185d6e63bbf4b32a79c1c039336b25002ca443ad4705a",
+  "src/CourseOrganizer.Core/PathGuard.cs": "9d7b26c151cffe9dc99863d91ca9c2d86bdca3c0726e4523a27589f524cbaf82",
+  "src/CourseOrganizer.Core/SourceCleanup.cs": "5853ad547e9304fc66b41ac98d382da1bc5d280a45bbb64bc6624df765e86c37",
+  "src/CourseOrganizer.Core/NativeFileCopy.cs": "f88948e2997ad387d5ad86084aa71141de1483c3a5ee13a1cff72574c5745c84",
+  "src/CourseOrganizer.Core/JsonStore.cs": "b98d5c593ddb5244caf38ba8e995acd05419e7d42defff92d2f25d16480b6bd2",
+  "src/CourseOrganizer.Core/Workspace.cs": "454586303054c4f92b58a59fa31d24bf69f78696c1904ac258d88509c31a70ea",
+  "src/CourseOrganizer.Core/UnifiedSearch.cs": "a2a7e12f56be0b6851401b7c5768868f82cf54424ae50c95bb6ebcced46269f6"
+}

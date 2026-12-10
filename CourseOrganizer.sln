@@ -1,0 +1,30 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.0.0
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CourseOrganizer.Core", "src\CourseOrganizer.Core\CourseOrganizer.Core.csproj", "{A0523D6B-0465-4BEB-BDB9-877E4BDA25D1}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CourseOrganizer.App", "src\CourseOrganizer.App\CourseOrganizer.App.csproj", "{AAEB2F66-E9DD-47D6-A5D7-FD59F5B44262}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CourseOrganizer.Tests", "tests\CourseOrganizer.Tests\CourseOrganizer.Tests.csproj", "{24C92E86-E12C-44B0-B253-89255B22A48F}"
+EndProject
+Global
+ GlobalSection(SolutionConfigurationPlatforms) = preSolution
+  Debug|x64 = Debug|x64
+  Release|x64 = Release|x64
+ EndGlobalSection
+ GlobalSection(ProjectConfigurationPlatforms) = postSolution
+  {A0523D6B-0465-4BEB-BDB9-877E4BDA25D1}.Debug|x64.ActiveCfg = Debug|Any CPU
+  {A0523D6B-0465-4BEB-BDB9-877E4BDA25D1}.Debug|x64.Build.0 = Debug|Any CPU
+  {A0523D6B-0465-4BEB-BDB9-877E4BDA25D1}.Release|x64.ActiveCfg = Release|Any CPU
+  {A0523D6B-0465-4BEB-BDB9-877E4BDA25D1}.Release|x64.Build.0 = Release|Any CPU
+  {AAEB2F66-E9DD-47D6-A5D7-FD59F5B44262}.Debug|x64.ActiveCfg = Debug|x64
+  {AAEB2F66-E9DD-47D6-A5D7-FD59F5B44262}.Debug|x64.Build.0 = Debug|x64
+  {AAEB2F66-E9DD-47D6-A5D7-FD59F5B44262}.Release|x64.ActiveCfg = Release|x64
+  {AAEB2F66-E9DD-47D6-A5D7-FD59F5B44262}.Release|x64.Build.0 = Release|x64
+  {24C92E86-E12C-44B0-B253-89255B22A48F}.Debug|x64.ActiveCfg = Debug|Any CPU
+  {24C92E86-E12C-44B0-B253-89255B22A48F}.Debug|x64.Build.0 = Debug|Any CPU
+  {24C92E86-E12C-44B0-B253-89255B22A48F}.Release|x64.ActiveCfg = Release|Any CPU
+  {24C92E86-E12C-44B0-B253-89255B22A48F}.Release|x64.Build.0 = Release|Any CPU
+ EndGlobalSection
+EndGlobal
