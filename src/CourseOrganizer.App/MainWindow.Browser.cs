@@ -30,58 +30,88 @@ public sealed partial class MainWindow
         }
     }
 
-    async Task Refresh()
+    readonly DispatcherTimer loadingDelay = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    bool composingSearch, refreshingSidebar, viewReady;
+    Task Refresh() => RefreshView(reloadSidebar: true);
+
+    // Use one owner for browsing, search and debounce. A superseded request cannot
+    // re-enable the previous selection or turn off another request's progress bar.
+    async Task RefreshView(bool reloadSidebar, bool debounce = false)
     {
-        if (ws == null || closed)
-            return;
-        if (editingPath != null) return;
+        if (ws == null || closed || editingPath != null) return;
         if (page != PageKind.Browser) { await RefreshManagement(); return; }
-        browserChrome.Visibility = Visibility.Visible; managementHost.Visibility = Visibility.Collapsed;
-        UpdateNavigationSelection();
+        browserChrome.Visibility = Visibility.Visible;
+        managementHost.Visibility = Visibility.Collapsed;
         loadCts?.Cancel();
-        using var request = new CancellationTokenSource(); loadCts = request;
+        using var request = new CancellationTokenSource();
+        loadCts = request;
         var ct = request.Token;
         var version = ++refreshVersion;
-        loadIndicator.Visibility = Visibility.Visible; files.IsEnabled = false;
-        try {
-        string? semesterRoot = semester == null ? null : Path.Combine(ws.Courses, semester);
-        string[] courses = semesterRoot == null?[] : await Task.Run(() => ws.Directories(semesterRoot, ct), ct);
-        var folders = await Task.Run(() => courses.ToDictionary(p => p, p => ws.Directories(p, ct)), ct);
-        if (version != refreshVersion || closed || page != PageKind.Browser)
-            return;
-        SyncCourseNavigation(courses, folders);
-        SyncCourseCards(courses);
-        UpdateCrumbs();
-        SetHeaderIcon();
-        if (IsSearching)
+        refreshingSidebar |= reloadSidebar;
+        files.IsHitTestVisible = false;
+        viewReady = false;
+        emptyState.Visibility = Visibility.Collapsed;
+        loadingDelay.Stop();
+        UpdateNavigationSelection();
+        UpdateCommands();
+        try
         {
-            await SearchNow();
-            return;
-        }
-        if (current == null)
-        {
-            emptyState.Visibility = courses.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            overview.Visibility = Visibility.Visible;
-            files.Visibility = Visibility.Collapsed;
-            title.Text = semester == null ? "课程概览" : $"{semester} · 课程概览";
-            emptyTitle.Text = semester == null ? "暂无学期" : "暂无课程";
-            emptyAction.Content = semester == null ? "新建学期" : "新建课程";
-            entries = []; files.ItemsSource = null; status.Text = $"{courses.Length} 门课程"; UpdateCommands();
-            return;
-        }
-        var path = current;
-        var found = await Task.Run(() => ws.Browse(path, ct), ct);
-        if (version != refreshVersion || current != path || closed || page != PageKind.Browser)
-            return;
-        entries = found;
-        title.Text = Path.GetFileName(course ?? current);
-        RenderEntries();
+            if (debounce) await Task.Delay(250, ct);
+            ct.ThrowIfCancellationRequested();
+            loadingDelay.Start();
+            if (refreshingSidebar)
+            {
+                var semesterRoot = semester == null ? null : Path.Combine(ws.Courses, semester);
+                var courses = semesterRoot == null ? Array.Empty<string>() :
+                    await Task.Run(() => ws.Directories(semesterRoot, ct), ct);
+                var folders = await Task.Run(() => courses.ToDictionary(p => p, p => ws.Directories(p, ct)), ct);
+                ct.ThrowIfCancellationRequested();
+                if (version != refreshVersion || closed || page != PageKind.Browser) return;
+                SyncCourseNavigation(courses, folders);
+                SyncCourseCards(courses);
+                UpdateCrumbs();
+                refreshingSidebar = false;
+            }
+            SetHeaderIcon();
+            if (IsSearching)
+            {
+                await SearchNow(ct, version);
+                return;
+            }
+            if (current == null)
+            {
+                RememberDirectory();
+                renderedDirectory = null;
+                overview.Visibility = Visibility.Visible;
+                files.Visibility = Visibility.Collapsed;
+                title.Text = semester == null ? "课程概览" : $"{semester} · 课程概览";
+                entries = [];
+                files.ItemsSource = null;
+                viewReady = true;
+                status.Text = $"{courseCards.Count} 门课程";
+                return;
+            }
+            var path = current;
+            var found = await Task.Run(() => ws.Browse(path, ct), ct);
+            ct.ThrowIfCancellationRequested();
+            if (version != refreshVersion || current != path || closed || page != PageKind.Browser) return;
+            entries = found;
+            title.Text = Path.GetFileName(course ?? current);
+            RenderEntries();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        finally {
-            if (ReferenceEquals(loadCts, request)) {
-                loadCts = null; files.IsEnabled = searchCts == null;
-                if (searchCts == null) loadIndicator.Visibility = Visibility.Collapsed;
+        finally
+        {
+            if (ReferenceEquals(loadCts, request))
+            {
+                loadCts = null;
+                loadingDelay.Stop();
+                loadIndicator.Visibility = Visibility.Collapsed;
+                if (!closed)
+                {
+                    files.IsHitTestVisible = viewReady;
+                    UpdateCommands();
+                }
             }
         }
     }
@@ -131,9 +161,7 @@ public sealed partial class MainWindow
             title.Text = parts[1];
             foreach (var view in courseViews.Values)
                 view.Header.Select(string.Equals(view.Path, Path.Combine(ws.Courses, parts[0], parts[1]), StringComparison.OrdinalIgnoreCase));
-            loadIndicator.Visibility = Visibility.Visible;
-            files.IsEnabled = false;
-            await RefreshSemesters(parts[0]);
+            if (semester != parts[0]) await RefreshSemesters(parts[0]);
             if (ticket != navigationVersion || closed)
                 return;
             semester = parts[0];
@@ -169,8 +197,22 @@ public sealed partial class MainWindow
         }
         crumbs.ItemsSource = labels;
     }
-    ListViewBase ActiveList => files;
-    Entry[] Selected() => ActiveList.SelectedItems.Cast<Entry>().ToArray();
+    // Keep a bounded set of paths, never a reference to a recycled file container.
+    readonly Dictionary<string, string> directoryAnchors = new(StringComparer.OrdinalIgnoreCase);
+    string? renderedDirectory;
+    void RememberDirectory()
+    {
+        if (renderedDirectory == null || files.ItemsSource is not Entry[] previous ||
+            files.ItemsPanelRoot is not ItemsStackPanel panel) return;
+        int first = panel.FirstVisibleIndex;
+        if (first < 0 || first >= previous.Length) return;
+        directoryAnchors.Remove(renderedDirectory);
+        if (first == 0) return;
+        if (directoryAnchors.Count >= 32) directoryAnchors.Remove(directoryAnchors.Keys.First());
+        directoryAnchors[renderedDirectory] = previous[first].FullPath;
+    }
+
+    Entry[] Selected() => files.SelectedItems.Cast<Entry>().ToArray();
     void RenderEntries()
     {
         if (current == null && !IsSearching)
@@ -186,60 +228,50 @@ public sealed partial class MainWindow
             (_, true) => ordered.ThenByDescending(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
             _ => ordered.ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase)
         };
-        emptyState.Visibility = Visibility.Collapsed;
         var data = result.ToArray();
+        folderCount = data.Count(item => item.IsDirectory);
         var selection = files.SelectedItems.Cast<Entry>().Select(x => x.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var template = Ui.DataTemplate(!IsSearching ? "FileDetailsTemplate" : "SearchDetailsTemplate");
         bool changed = !ReferenceEquals(files.ItemTemplate, template) || files.ItemsSource is not Entry[] previous || !previous.SequenceEqual(data);
+        var destination = IsSearching ? null : current;
+        bool restore = destination != null && !string.Equals(destination, renderedDirectory, StringComparison.OrdinalIgnoreCase);
         if (changed)
         {
+            RememberDirectory();
             files.ItemTemplate = template; files.ItemsSource = data;
             foreach (var item in data.Where(x => selection.Contains(x.FullPath))) files.SelectedItems.Add(item);
         }
+        renderedDirectory = destination;
         overview.Visibility = Visibility.Collapsed;
         files.Visibility = Visibility.Visible;
+        if (restore && directoryAnchors.TryGetValue(destination!, out var anchor))
+        {
+            var first = data.FirstOrDefault(item => item.FullPath.Equals(anchor, StringComparison.OrdinalIgnoreCase));
+            if (first != null) files.ScrollIntoView(first, ScrollIntoViewAlignment.Leading);
+        }
+        viewReady = true;
+        UpdateSortHeader();
         UpdateStatus(); UpdateCommands();
     }
+    int folderCount;
     void UpdateStatus() => status.Text =
         (!IsSearching
-            ? $"{entries.Count(e=>e.IsDirectory)} 个文件夹，{entries.Count(e=>!e.IsDirectory)} 个文件"
+            ? $"{folderCount} 个文件夹，{entries.Count - folderCount} 个文件"
             : $"{entries.Count} 个结果" + (searchLimited ? $" · 仅显示前 {UnifiedSearch.ResultLimit} 项" : "")
                 + (searchInaccessible > 0 ? $" · {searchInaccessible} 项无法访问" : ""))
-        + $" · 已选 {ActiveList.SelectedItems.Count} 项";
-    void ScheduleSearch()
+        + $" · 已选 {files.SelectedItems.Count} 项";
+    void ScheduleSearch(bool immediate = false)
     {
-        if (ws == null || busy || loading || suppressSearch || page != PageKind.Browser)
-            return;
-        searchCts?.Cancel();
-        var cts = searchCts = new();
-        files.IsEnabled = false;
-        _ = Safe(async () =>
-                 {
-                     try
-                     {
-                         await Task.Delay(250, cts.Token);
-                         if (!IsSearching)
-                             await Refresh();
-                         else
-                             await SearchNow(cts);
-                     }
-                     catch (OperationCanceledException) { }
-                     finally {
-                         if (ReferenceEquals(searchCts, cts)) { searchCts = null; files.IsEnabled = loadCts == null; loadIndicator.Visibility = Visibility.Collapsed; }
-                         cts.Dispose();
-                     }
-                 });
+        if (ws == null || closed || busy || loading || composingSearch ||
+            page != PageKind.Browser || editingPath != null) return;
+        observedQuery = search.Text;
+        _ = Safe(() => RefreshView(reloadSidebar: false, debounce: !immediate && IsSearching));
     }
-    async Task SearchNow(CancellationTokenSource? scheduled = null)
+
+    async Task SearchNow(CancellationToken ct, long version)
     {
-        if (scheduled == null)
-        {
-            searchCts?.Cancel();
-            scheduled = searchCts = new();
-        }
-        var ct = scheduled.Token;
-        string query = search.Text.Trim(), ext = extension.Text;
-        var rootPath = scope.SelectedIndex switch {
+        string query = search.Text.Trim(), ext = searchExtensions;
+        var rootPath = searchScope switch {
             0 => current,
             1 => course,
             2 => semester == null ? null : Path.Combine(ws.Courses, semester),
@@ -249,20 +281,14 @@ public sealed partial class MainWindow
         // Snapshot metadata on the UI thread; workers never enumerate the live settings dictionary.
         var styles = new Dictionary<string, CourseStyle>(ws.Settings.Styles, StringComparer.OrdinalIgnoreCase);
         string? filterSemester = searchSemester;
-        loadIndicator.Visibility = Visibility.Visible;
-        files.IsEnabled = false;
+        var found = await Task.Run(() => UnifiedSearch.Run(ws, rootPath, query, ext, filterSemester, styles, ct), ct);
+        ct.ThrowIfCancellationRequested();
+        if (page != PageKind.Browser || closed || version != refreshVersion) return;
+        entries = found.Entries;
+        searchLimited = found.Limited;
+        searchInaccessible = found.Inaccessible;
         title.Text = query.Length == 0 ? "搜索结果" : $"搜索：{query}";
-        try {
-            var found = await Task.Run(() => UnifiedSearch.Run(ws, rootPath, query, ext, filterSemester, styles, ct), ct);
-            ct.ThrowIfCancellationRequested();
-            if (page != PageKind.Browser || closed || !ReferenceEquals(scheduled, searchCts)) return;
-            entries = found.Entries; searchLimited = found.Limited; searchInaccessible = found.Inaccessible;
-            SetHeaderIcon(); RenderEntries();
-        }
-        finally {
-            if (ReferenceEquals(scheduled, searchCts)) { searchCts = null; files.IsEnabled = loadCts == null; loadIndicator.Visibility = Visibility.Collapsed; }
-            scheduled.Dispose();
-        }
+        RenderEntries();
     }
     async Task OpenSelected()
     {
@@ -278,7 +304,7 @@ public sealed partial class MainWindow
     }
     void FileContext(object sender, RightTappedRoutedEventArgs e)
     {
-        if (editingPath != null || busy) return;
+        if (editingPath != null || busy || loadCts != null || !viewReady) return;
         var element = e.OriginalSource as DependencyObject;
         Entry? clicked = null;
         while (element != null && element != files)
@@ -307,11 +333,11 @@ public sealed partial class MainWindow
             if (clicked.IsDirectory && selected.Length == 1)
                 Add("粘贴到此文件夹", () => TransferBatch(clipboard, clicked.FullPath, clipboardMove), clipboard.Length > 0);
             menu.Items.Add(new MenuFlyoutSeparator());
-            Add("重命名", RenameSelected, selected.Length == 1);
+            if (selected.Length == 1) Add("重命名", RenameSelected);
             Add("删除", () => DeletePaths(selected.Select(x => x.FullPath).ToArray()));
             menu.Items.Add(new MenuFlyoutSeparator());
             Add("在资源管理器中显示", () => { foreach (var x in selected) ShellService.Reveal(x.FullPath); return Task.CompletedTask; });
-            Add("属性", () => { ShellService.Properties(clicked.FullPath, WinRT.Interop.WindowNative.GetWindowHandle(this)); return Task.CompletedTask; }, selected.Length == 1);
+            if (selected.Length == 1) Add("属性", () => { ShellService.Properties(clicked.FullPath, WinRT.Interop.WindowNative.GetWindowHandle(this)); return Task.CompletedTask; });
         }
         menu.ShowAt(files, e.GetPosition(files)); e.Handled = true;
     }
@@ -339,7 +365,7 @@ public sealed partial class MainWindow
     }
     void DragStart(object sender, DragItemsStartingEventArgs e)
     {
-        if (editingPath != null || busy) { e.Cancel = true; return; }
+        if (editingPath != null || busy || !viewReady) { e.Cancel = true; return; }
         var paths = e.Items.Cast<Entry>().Select(x => x.FullPath).ToArray();
         draggedPaths = paths;
         e.Data.SetText(System.Text.Json.JsonSerializer.Serialize(paths));
@@ -376,7 +402,7 @@ public sealed partial class MainWindow
     void FileDragOver(object sender, DragEventArgs e)
     {
         e.AcceptedOperation = DataPackageOperation.None;
-        if (busy || dropPending || editingPath != null) { ClearDropHighlights(); return; }
+        if (busy || dropPending || editingPath != null || (ReferenceEquals(sender, files) && !viewReady)) { ClearDropHighlights(); return; }
         if (e.DataView.Contains(StandardDataFormats.StorageItems) ||
             e.DataView.Properties.ContainsKey("CourseOrganizer"))
         {
@@ -419,7 +445,7 @@ public sealed partial class MainWindow
         button.Drop += (_, e) => ReceiveDrop(e, target);
     }
 
-    void FileDrop(object sender, DragEventArgs e) => ReceiveDrop(e, FileDropTarget(e));
+    void FileDrop(object sender, DragEventArgs e) => ReceiveDrop(e, viewReady && editingPath == null ? FileDropTarget(e) : null);
     bool dropPending;
     async void ReceiveDrop(DragEventArgs e, string? target)
     {
@@ -456,33 +482,45 @@ public sealed partial class MainWindow
     }
     void KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (page != PageKind.Browser || editingPath != null || dialogRequests > 0) return;
+        if (page != PageKind.Browser || editingPath != null || dialogRequests > 0 || busy) return;
+        bool onButton = false;
         for (var node = e.OriginalSource as DependencyObject; node != null; node = VisualTreeHelper.GetParent(node))
-            if (node is TextBox or AutoSuggestBox) return;
+        {
+            if (node is TextBox or ComboBox) return;
+            if (node is Button) onButton = true;
+        }
         bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) &
                      Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+        if (ctrl && e.Key == VirtualKey.F)
+        {
+            e.Handled = true;
+            search.Focus(FocusState.Keyboard);
+            search.SelectAll();
+            return;
+        }
+        if (onButton && !ctrl && e.Key != VirtualKey.F5) return;
+        if (loadCts != null || (!viewReady && e.Key != VirtualKey.F5)) return;
         Func<Task>? action = null;
         bool shift = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
         if (ctrl && shift && e.Key == VirtualKey.N) { e.Handled = true; _ = Safe(NewFolder); return; }
         if (ctrl)
-            action = e.Key switch { VirtualKey.C => () =>
+            action = e.Key switch { VirtualKey.C when copyButton.IsEnabled => () =>
                                     {
                                         CopySelection(false);
                                         return Task.CompletedTask;
                                     },
-                                    VirtualKey.X => () =>
+                                    VirtualKey.X when cutButton.IsEnabled => () =>
                                     {
                                         CopySelection(true);
                                         return Task.CompletedTask;
                                     },
-                                    VirtualKey.V => Paste,
+                                    VirtualKey.V when pasteButton.IsEnabled => Paste,
                                     VirtualKey.Z => UndoWithFeedback,
-                                    VirtualKey.A => () =>
+                                    VirtualKey.A when files.Visibility == Visibility.Visible => () =>
                                     {
                                         files.SelectAll();
                                         return Task.CompletedTask;
                                     },
-                                    VirtualKey.F => () => { search.Focus(FocusState.Programmatic); return Task.CompletedTask; },
                                     _ => null };
         else
             action = e.Key switch { VirtualKey.Enter => OpenSelected,

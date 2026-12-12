@@ -18,7 +18,7 @@ public sealed partial class MainWindow
     { public void Report(OperationProgress value) => report(value); }
     void BeginOperation(string title)
     {
-        searchCts?.Cancel(); loadCts?.Cancel(); ++refreshVersion;
+        loadCts?.Cancel(); ++refreshVersion;
         EndDragFeedback();
         operationTitle.Text = title; progressText.Text = "准备中"; operationCount.Text = "";
         progress.Value = 0; progress.IsIndeterminate = true;

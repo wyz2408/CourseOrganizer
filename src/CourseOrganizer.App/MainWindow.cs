@@ -25,15 +25,13 @@ public sealed partial class MainWindow : Window
         new() { IsItemClickEnabled = true, SelectionMode = ListViewSelectionMode.None };
     readonly TextBlock title = Ui.Text("课程概览", 24), status = Ui.Text("就绪"), progressText = Ui.Text("");
     readonly BreadcrumbBar crumbs = new() { MinWidth = 100, MaxWidth = 280 };
-    readonly AutoSuggestBox search = new() { PlaceholderText = "搜索文件名", Width = 180 };
-    readonly ComboBox scope =
-        new() { Width = 120, ItemsSource = new[] { "当前文件夹", "当前课程", "当前学期", "全部学期" },
-                SelectedIndex = 3 };
-    readonly TextBox extension = new() { PlaceholderText = "扩展名", Width = 72 };
+    readonly TextBox search = new() { MinWidth = 0, MaxLength = 256 };
+    int searchScope = 3;
+    string searchExtensions = "", observedQuery = "";
     readonly ProgressBar progress = new() { Minimum = 0, Maximum = 100 };
     readonly Grid body = new();
     readonly StackPanel emptyState = new() { HorizontalAlignment = HorizontalAlignment.Center,
-                                             VerticalAlignment = VerticalAlignment.Center, Spacing = 16 };
+                                             VerticalAlignment = VerticalAlignment.Center, Spacing = 16, Visibility = Visibility.Collapsed };
     readonly Button cancel;
     readonly Grid sidebarHost = new() { Width = 260 };
     readonly Grid sidebar = new() { Width = 260 };
@@ -47,7 +45,7 @@ public sealed partial class MainWindow : Window
     readonly List<CourseCard> courseCards = new();
     readonly MotionService motion;
     AppearanceService? appearance;
-    bool sidebarOpen = true, suppressSearch;
+    bool sidebarOpen = true;
     long navigationVersion, semesterRefreshVersion;
     string[] draggedPaths = [];
 
@@ -55,10 +53,10 @@ public sealed partial class MainWindow : Window
     string sort = "名称";
     bool descending, busy, loading, closed;
     long refreshVersion;
-    CancellationTokenSource? searchCts, operationCts;
+    CancellationTokenSource? operationCts;
     CancellationTokenSource? loadCts;
     string? searchSemester;
-    bool IsSearching => !string.IsNullOrWhiteSpace(search.Text) || !string.IsNullOrWhiteSpace(extension.Text) || searchSemester != null;
+    bool IsSearching => !string.IsNullOrWhiteSpace(search.Text) || !string.IsNullOrWhiteSpace(searchExtensions) || searchSemester != null;
     bool searchLimited;
     int searchInaccessible;
     string[] clipboard = [];
@@ -78,7 +76,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
-            searchCts?.Cancel();
+            loadingDelay.Stop();
             loadCts?.Cancel();
             progressTimer.Stop(); themeTimer.Stop(); semesterScrollTimer.Stop();
             monitor?.Dispose();
@@ -133,7 +131,10 @@ public sealed partial class MainWindow : Window
             ApplyTheme();
             RestoreWindowBounds();
             StartThemeClock();
-            sidebar.Width = sidebarHost.Width = Math.Clamp(ws.Settings.Sidebar, 200, 420);
+            ApplySidebar(false);
+            layout.SizeChanged += (_, e) => {
+                if (!closed && e.NewSize.Width != e.PreviousSize.Width) ApplySidebar(false);
+            };
             AppWindow.Changed += (_, e) =>
             {
                 if (e.DidSizeChange && AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p &&
