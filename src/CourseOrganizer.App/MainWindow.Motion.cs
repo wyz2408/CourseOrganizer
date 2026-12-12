@@ -10,7 +10,7 @@ public sealed partial class MainWindow
     readonly List<WeakReference<NavigationItemView>> dropViews = new();
     long BeginNavigation()
     {
-        loadCts?.Cancel(); searchCts?.Cancel();
+        loadCts?.Cancel();
         ++refreshVersion;
         ++semesterRefreshVersion;
         ++managementVersion;
@@ -21,28 +21,10 @@ public sealed partial class MainWindow
     }
     void ResetSearchForNavigation()
     {
-        suppressSearch = true;
-        try
-        {
-            searchCts?.Cancel();
-            search.Text = "";
-            extension.Text = "";
-            scope.SelectedIndex = 3;
-            searchSemester = null;
-        }
-        finally
-        {
-            suppressSearch = false;
-        }
-    }
-    void ToggleSidebar()
-    {
-        sidebarOpen = !sidebarOpen;
-        var target = sidebarOpen ? Math.Clamp(ws.Settings.Sidebar, 220, 420) : 56;
-        sidebar.Visibility = sidebarOpen ? Visibility.Visible : Visibility.Collapsed;
-        sidebarRail.Visibility = sidebarOpen ? Visibility.Collapsed : Visibility.Visible;
-        if (sidebarOpen) sidebar.Width = target;
-        motion.Length(sidebarHost, true, target, () => sidebarHost.Width = target);
+        composingSearch = false;
+        observedQuery = "";
+        search.Text = "";
+        ClearFilters();
     }
     void AttachCardMotion(FrameworkElement container)
     {

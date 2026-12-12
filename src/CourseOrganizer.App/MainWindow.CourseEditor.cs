@@ -20,7 +20,7 @@ public sealed partial class MainWindow
         var metadata = new Grid { ColumnSpacing = 12 };
         metadata.ColumnDefinitions.Add(new() { Width = new GridLength(2, GridUnitType.Star) });
         metadata.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        metadata.Children.Add(teacher); Grid.SetColumn(credits, 1); metadata.Children.Add(credits);
+        metadata.Children.Add(teacher);
         decimal? creditValue = null;
         var icons = new ComboBox { Header = "课程图标", ItemsSource = CourseIcons.All,
             ItemTemplate = Ui.DataTemplate("CourseIconOptionTemplate"),
@@ -32,21 +32,43 @@ public sealed partial class MainWindow
         previewName.VerticalAlignment = VerticalAlignment.Center; previewName.MaxWidth = 270;
         var preview = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
         preview.Children.Add(glyph); preview.Children.Add(previewName);
+        var previewCard = new Border { Style = Ui.Style("ContentSurfaceStyle"), CornerRadius = new CornerRadius(10),
+            BorderBrush = glyph.Foreground, Padding = new Thickness(16), Child = preview };
         var colors = new Grid { ColumnSpacing = 8, RowSpacing = 8, HorizontalAlignment = HorizontalAlignment.Stretch };
         for (int i = 0; i < 5; i++) colors.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         colors.RowDefinitions.Add(new() { Height = GridLength.Auto }); colors.RowDefinitions.Add(new() { Height = GridLength.Auto });
         string[] palette = ["#2876C8", "#2F8C87", "#39854A", "#9B7626", "#C5652A", "#C74747", "#AA4784", "#7655B5", "#596E99", "#626B77"];
         string[] colorNames = ["蓝色", "青色", "绿色", "金色", "橙色", "红色", "玫红", "紫色", "灰蓝", "灰色"];
+        var picker = new ColorPicker { IsAlphaEnabled = false, IsHexInputVisible = false,
+            IsColorChannelTextInputVisible = false, IsColorSliderVisible = true,
+            Color = ((SolidColorBrush)glyph.Foreground).Color, MinWidth = 280 };
+        var swatches = new List<(Button Button, Border Ring, string Hex, string Label)>();
+        void ChooseColor(string hex)
+        {
+            chosenColor = hex;
+            var brush = (SolidColorBrush)Ui.Color(hex);
+            previewCard.BorderBrush = glyph.Foreground = brush;
+            foreach (var option in swatches)
+            {
+                bool selected = string.Equals(hex, option.Hex, StringComparison.OrdinalIgnoreCase);
+                option.Ring.BorderBrush = selected ? Ui.Resource("AccentFillColorDefaultBrush") : null;
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(option.Button,
+                    selected ? option.Label + "，已选中" : option.Label);
+            }
+        }
         int colorIndex = 0;
         foreach (var hex in palette)
         {
             var swatch = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(14),
-                Background = Ui.Color(hex), Margin = new Thickness(3), Tag = hex };
+                Background = Ui.Color(hex) };
             var colorName = colorNames[Array.IndexOf(palette, hex)];
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(swatch, colorName);
             ToolTipService.SetToolTip(swatch, colorName);
-            var colorButton = Ui.Button(colorName, () => { chosenColor = hex; glyph.Foreground = Ui.Color(hex); });
-            colorButton.Content = swatch; colorButton.Height = 48; colorButton.Padding = new Thickness(4);
+            var ring = new Border { Width = 38, Height = 38, CornerRadius = new CornerRadius(19),
+                BorderThickness = new Thickness(2), Padding = new Thickness(3), Child = swatch };
+            var colorButton = Ui.Button(colorName, () => ChooseColor(hex));
+            swatches.Add((colorButton, ring, hex, colorName));
+            colorButton.Content = ring; colorButton.Height = 48; colorButton.Padding = new Thickness(4);
             colorButton.HorizontalAlignment = HorizontalAlignment.Stretch;
             colorButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             colorButton.BorderThickness = new Thickness(0);
@@ -55,20 +77,36 @@ public sealed partial class MainWindow
             Grid.SetColumn(colorButton, colorIndex % 5); Grid.SetRow(colorButton, colorIndex / 5);
             colors.Children.Add(colorButton); colorIndex++;
         }
-        var picker = new ColorPicker { IsAlphaEnabled = false, IsHexInputVisible = false,
-            IsColorChannelTextInputVisible = false, IsColorSliderVisible = true,
-            Color = ((SolidColorBrush)Ui.Color(chosenColor)).Color, MinWidth = 280 };
-        picker.ColorChanged += (_, e) => { chosenColor = $"#{e.NewColor.R:X2}{e.NewColor.G:X2}{e.NewColor.B:X2}"; glyph.Foreground = Ui.Color(chosenColor); };
+        ChooseColor(chosenColor);
+        picker.ColorChanged += (_, e) => ChooseColor($"#{e.NewColor.R:X2}{e.NewColor.G:X2}{e.NewColor.B:X2}");
         var customColor = Ui.Button("更多颜色", () => { });
-        customColor.Flyout = new Flyout { Content = picker };
+        var colorFlyout = new Flyout { Content = picker };
+        colorFlyout.Opening += (_, _) => picker.Color = ((SolidColorBrush)glyph.Foreground).Color;
+        customColor.Flyout = colorFlyout;
         icons.SelectionChanged += (_, _) => { if (icons.SelectedItem is CourseIcon selected) glyph.Glyph = selected.Glyph; };
         name.TextChanged += (_, _) => previewName.Text = string.IsNullOrWhiteSpace(name.Text) ? "新课程" : name.Text;
-        var error = Ui.Text(""); error.Foreground = Ui.Color("#C74747");
-        var content = Ui.Stack(new Border { Style = Ui.Style("ContentSurfaceStyle"), Padding = new Thickness(18), Child = preview },
-            name, metadata, icons, Ui.Text("图标颜色"), colors, customColor, error);
+        StackPanel Field(TextBox input, out TextBlock message)
+        {
+            var hint = Ui.Text("", 12);
+            hint.Foreground = Ui.Resource("SystemFillColorCriticalBrush");
+            hint.Visibility = Visibility.Collapsed;
+            input.TextChanged += (_, _) => hint.Visibility = Visibility.Collapsed;
+            message = hint;
+            var stack = Ui.Stack(input, hint);
+            stack.Spacing = 4;
+            return stack;
+        }
+        var nameField = Field(name, out var nameError);
+        var creditField = Field(credits, out var creditError);
+        Grid.SetColumn(creditField, 1);
+        metadata.Children.Add(creditField);
+        var content = Ui.Stack(previewCard, nameField, metadata, icons, Ui.Text("图标颜色"), colors, customColor);
         content.MinWidth = 360;
         var dialog = Dialog(path == null ? "新建课程" : "编辑课程", new ScrollViewer { Content = content, MaxHeight = 540, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, "保存");
+        dialog.Opened += (_, _) => { name.Focus(FocusState.Programmatic); name.SelectAll(); };
         dialog.PrimaryButtonClick += (_, e) => {
+            var invalid = credits;
+            nameError.Visibility = creditError.Visibility = Visibility.Collapsed;
             try {
                 creditValue = null;
                 if (!string.IsNullOrWhiteSpace(credits.Text))
@@ -78,11 +116,21 @@ public sealed partial class MainWindow
                         throw new IOException("学分须为不小于 0 的数字。");
                     creditValue = value;
                 }
+                invalid = name;
                 var valid = PathGuard.Name(name.Text);
                 var target = Path.Combine(parent, valid);
                 if (PathGuard.Exists(target) && !string.Equals(target, path, StringComparison.OrdinalIgnoreCase)) throw new IOException("已存在同名课程，请换一个名称。");
             }
-            catch (Exception ex) { e.Cancel = true; error.Text = ex.Message; }
+            catch (Exception ex)
+            {
+                e.Cancel = true;
+                var error = ReferenceEquals(invalid, name) ? nameError : creditError;
+                error.Text = ex.Message;
+                error.Visibility = Visibility.Visible;
+                invalid.Focus(FocusState.Programmatic);
+                invalid.SelectAll();
+                error.StartBringIntoView();
+            }
         };
         if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
         string courseName = PathGuard.Name(name.Text), icon = ((CourseIcon)icons.SelectedItem).Id;

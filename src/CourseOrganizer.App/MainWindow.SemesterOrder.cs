@@ -14,6 +14,11 @@ public sealed partial class MainWindow
     SemesterRow? draggedSemester;
     int semesterInsertion = -1;
     readonly Dictionary<ListViewItem, (Transform? Original, TranslateTransform Preview)> semesterPreviews = new();
+    readonly Border semesterLanding = new() {
+        VerticalAlignment = VerticalAlignment.Top, BorderThickness = new Thickness(2),
+        CornerRadius = new CornerRadius(10), IsHitTestVisible = false, Visibility = Visibility.Collapsed
+    };
+    readonly List<(int Index, ListViewItem Item, double Top, double Height)> semesterSlots = new();
     readonly DispatcherTimer semesterScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(32) };
     ScrollViewer? semesterScroller;
     double semesterPointerY, semesterScrollStep;
@@ -24,6 +29,9 @@ public sealed partial class MainWindow
         semesterScrollStep = 0; semesterInsertion = -1;
         foreach (var entry in semesterPreviews) entry.Key.RenderTransform = entry.Value.Original;
         semesterPreviews.Clear();
+        semesterSlots.Clear();
+        semesterLanding.Visibility = Visibility.Collapsed;
+        semesterScroller = null;
     }
 
     void PreviewSemesterInsertion(double y)
@@ -31,37 +39,57 @@ public sealed partial class MainWindow
         if (draggedSemester == null) return;
         int from = semesterRows.IndexOf(draggedSemester);
         if (from < 0) return;
-        var slots = new List<(int Index, ListViewItem Item, double Top, double Height)>();
-        for (int i = 0; i < semesterRows.Count; i++)
+        var slots = semesterSlots;
+        slots.Clear();
+        // Only realized containers participate. Use unshifted bounds for stable hit tests.
+        if (semesterList.ItemsPanelRoot is not Panel panel) return;
+        foreach (var child in panel.Children)
         {
-            if (semesterList.ContainerFromIndex(i) is not ListViewItem item || item.ActualHeight <= 0) continue;
-            // Subtract our preview translation: hit testing always uses stable layout slots.
+            if (child is not ListViewItem item || item.ActualHeight <= 0) continue;
+            int index = semesterList.IndexFromContainer(item);
+            if (index < 0 || index >= semesterRows.Count) continue;
             double offset = semesterPreviews.TryGetValue(item, out var preview) ? preview.Preview.Y : 0;
             double top = item.TransformToVisual(semesterList).TransformPoint(new Windows.Foundation.Point()).Y - offset;
-            slots.Add((i, item, top, item.ActualHeight + item.Margin.Top + item.Margin.Bottom));
+            slots.Add((index, item, top, item.ActualHeight + item.Margin.Top + item.Margin.Bottom));
         }
         if (slots.Count == 0) return;
-        int insertion = slots[^1].Index + 1;
+        slots.Sort((a, b) => a.Index.CompareTo(b.Index));
+        int to = slots[^1].Index < from ? slots[^1].Index + 1 : slots[^1].Index;
         foreach (var slot in slots)
-            if (y < slot.Top + slot.Item.ActualHeight / 2) { insertion = slot.Index; break; }
-        int to = Math.Clamp(insertion > from ? insertion - 1 : insertion, 0, semesterRows.Count - 1);
+        {
+            // Compare the pointer to the row midpoint with a small dead band on reversal.
+            int before = slot.Index > from ? slot.Index - 1 : slot.Index;
+            double slack = semesterInsertion < 0 ? 0 : semesterInsertion <= before ? 3 : -3;
+            if (y >= slot.Top + slot.Item.ActualHeight / 2 + slack) continue;
+            to = before;
+            break;
+        }
         semesterInsertion = to;
+        var landing = slots.FirstOrDefault(x => x.Index == to);
+        if (landing.Item != null && landing.Top >= 0 && landing.Top + landing.Item.ActualHeight <= semesterList.ActualHeight)
+        {
+            semesterLanding.Margin = new Thickness(0, landing.Top, 12, 0);
+            semesterLanding.Height = landing.Item.ActualHeight;
+            semesterLanding.Visibility = Visibility.Visible;
+        }
+        else semesterLanding.Visibility = Visibility.Collapsed;
         double height = slots.FirstOrDefault(x => x.Index == from).Height;
         if (height <= 0) height = slots[0].Height;
         foreach (var slot in slots)
         {
-            int destination = slot.Index;
-            if (slot.Index == from) destination = to;
-            else if (from < to && slot.Index > from && slot.Index <= to) destination--;
-            else if (to < from && slot.Index >= to && slot.Index < from) destination++;
+            double shift = 0;
+            if (slot.Index == from && to != from)
+                shift = landing.Item != null ? landing.Top - slot.Top : (to - from) * height;
+            else if (slot.Index > from && slot.Index <= to) shift = -height;
+            else if (slot.Index >= to && slot.Index < from) shift = height;
             if (!semesterPreviews.TryGetValue(slot.Item, out var preview))
             {
+                if (shift == 0) continue;
                 preview = (slot.Item.RenderTransform, new TranslateTransform());
                 semesterPreviews.Add(slot.Item, preview);
                 slot.Item.RenderTransform = preview.Preview;
             }
-            // No dwell timer or queued reflow animation; adjacent rows yield in this frame.
-            preview.Preview.Y = (destination - slot.Index) * height;
+            if (preview.Preview.Y != shift) preview.Preview.Y = shift;
         }
     }
 
@@ -88,10 +116,12 @@ public sealed partial class MainWindow
             e.DragUIOverride.IsCaptionVisible = e.DragUIOverride.IsGlyphVisible = false;
             semesterPointerY = e.GetPosition(semesterList).Y;
             PreviewSemesterInsertion(semesterPointerY);
-            semesterScrollStep = semesterPointerY < 32 ? -12 :
-                semesterPointerY > semesterList.ActualHeight - 32 ? 12 : 0;
+            double edge = Math.Min(48, semesterList.ActualHeight / 3);
+            double distance = Math.Min(semesterPointerY, semesterList.ActualHeight - semesterPointerY);
+            double intensity = edge <= 0 ? 0 : Math.Clamp(1 - distance / edge, 0, 1);
+            semesterScrollStep = intensity == 0 ? 0 : (semesterPointerY < edge ? -1 : 1) * (2 + 20 * intensity * intensity);
             if (semesterScrollStep == 0) semesterScrollTimer.Stop();
-            else semesterScrollTimer.Start();
+            else if (!semesterScrollTimer.IsEnabled) semesterScrollTimer.Start();
             e.Handled = true;
         };
         semesterList.DragLeave += (_, e) => {
@@ -111,9 +141,10 @@ public sealed partial class MainWindow
         semesterScrollTimer.Tick += (_, _) => {
             if (!semesterReordering || closed || page != PageKind.Semesters) { ClearSemesterPreview(); return; }
             semesterScroller ??= SemesterScrollViewer(semesterList);
-            if (semesterScroller != null)
-                semesterScroller.ChangeView(null, Math.Clamp(semesterScroller.VerticalOffset + semesterScrollStep,
-                    0, semesterScroller.ScrollableHeight), null, true);
+            if (semesterScroller == null) { semesterScrollTimer.Stop(); return; }
+            double next = Math.Clamp(semesterScroller.VerticalOffset + semesterScrollStep, 0, semesterScroller.ScrollableHeight);
+            if (next == semesterScroller.VerticalOffset) { semesterScrollTimer.Stop(); return; }
+            semesterScroller.ChangeView(null, next, null, true);
             PreviewSemesterInsertion(semesterPointerY);
         };
         semesterList.Unloaded += (_, _) => ClearSemesterPreview();

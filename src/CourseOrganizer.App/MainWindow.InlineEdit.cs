@@ -22,15 +22,24 @@ public sealed partial class MainWindow
         }
         Ui.AttachPressFeedback(args.ItemContainer);
         Ui.RoundItem(args.ItemContainer);
-        WireNameEditor(args.ItemContainer);
-        if (args.Phase == 0) args.RegisterUpdateCallback((list, next) => { Ui.RoundItem(next.ItemContainer); WireNameEditor(next.ItemContainer); });
+        PrepareFileRow(args.ItemContainer);
+        if (args.Phase == 0) args.RegisterUpdateCallback((_, next) => {
+            if (next.InRecycleQueue) return;
+            Ui.RoundItem(next.ItemContainer);
+            PrepareFileRow(next.ItemContainer);
+        });
     }
     void WireNameEditor(DependencyObject container)
     {
         if (Ui.FindNamed(container, "NameEditor") is not TextBox editor || wiredEditors.TryGetValue(editor, out _)) return;
         wiredEditors.Add(editor, new object());
+        bool composing = false;
+        editor.TextCompositionStarted += (_, _) => composing = true;
+        editor.TextCompositionEnded += (_, _) => composing = false;
+        editor.Unloaded += (_, _) => composing = false;
         editor.KeyDown += (_, e) => {
-            if (e.Key == VirtualKey.Escape) { e.Handled = true; CancelInlineEdit(); }
+            if (composing) return;
+            if (e.Key == VirtualKey.Escape) { e.Handled = true; CancelInlineEdit(); files.Focus(FocusState.Keyboard); }
             else if (e.Key == VirtualKey.Enter) { e.Handled = true; _ = CommitInlineEdit(); }
         };
         editor.LostFocus += (_, _) => { if (ReferenceEquals(activeNameEditor, editor) && !committingName) _ = CommitInlineEdit(); };
@@ -69,7 +78,7 @@ public sealed partial class MainWindow
             if (activeNameError != null) { activeNameError.Text = ""; activeNameError.Visibility = Visibility.Collapsed; }
             editor.Focus(FocusState.Programmatic);
             var length = entry.IsDirectory ? entry.Name.Length : Path.GetFileNameWithoutExtension(entry.Name).Length;
-            editor.Select(0, length);
+            editor.Select(0, length == 0 ? entry.Name.Length : length);
         }
         DispatcherQueue.TryEnqueue(Start);
     }

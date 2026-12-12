@@ -51,22 +51,6 @@ public static class Ui
             throw new IOException("颜色配置无效。");
         return new SolidColorBrush(Windows.UI.Color.FromArgb(255, (byte)(n >> 16), (byte)(n >> 8), (byte)n));
     }
-    public static Grid DetailHeader()
-    {
-        var g = new Grid { Padding = new Thickness(4, 8, 4, 8), ColumnSpacing = 12 };
-        foreach (var size in new[] { double.NaN, 64d, 84d, 132d })
-            g.ColumnDefinitions.Add(new() { Width = double.IsNaN(size) ? new GridLength(1, GridUnitType.Star)
-                                                                       : new GridLength(size) });
-        var names = new[] { "名称", "类型", "大小", "修改日期" };
-        for (int i = 0; i < 4; i++)
-        {
-            var t = Text(names[i], 12);
-            Grid.SetColumn(t, i);
-            g.Children.Add(t);
-        }
-        return g;
-    }
-
     static T RequiredResource<T>(string key) where T : class
     {
         try

@@ -18,7 +18,12 @@ public sealed partial class MainWindow
     readonly ContentControl managementHost = new() { Visibility = Visibility.Collapsed,
         HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     readonly TextBlock emptyTitle = Ui.Text("暂无课程", 20);
-    Button emptyAction = null!;
+    Button emptyAction = null!, sortButton = null!;
+    readonly StackPanel fileTools = new() { Orientation = Orientation.Horizontal, Spacing = 5 };
+    readonly FontIcon emptyGlyph = new() { FontSize = 36, HorizontalAlignment = HorizontalAlignment.Center };
+    readonly Border filterMarker = new() { Width = 7, Height = 7, CornerRadius = new CornerRadius(4),
+        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, 5, 5, 0), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     Button backButton = null!, forwardButton = null!, refreshButton = null!, searchFilterButton = null!;
     Button undoButton = null!, newFolderButton = null!, copyButton = null!, cutButton = null!, pasteButton = null!, renameButton = null!, deleteButton = null!;
     NavigationItemView semesterNav = null!, trashNav = null!, overviewNav = null!, settingsNav = null!;
@@ -32,7 +37,7 @@ public sealed partial class MainWindow
         ExtendsContentIntoTitleBar = true; SetTitleBar(fusedTitleBar);
         Grid.SetRow(layout, 1); root.Children.Add(layout);
         layout.ColumnDefinitions.Add(sidebarColumn);
-        layout.ColumnDefinitions.Add(new() { Width = new GridLength(5) });
+        layout.ColumnDefinitions.Add(new() { Width = new GridLength(8) });
         layout.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         sidebarHost.HorizontalAlignment = HorizontalAlignment.Left;
         sidebarHost.SizeChanged += (_, _) => sidebarHost.Clip = new RectangleGeometry {
@@ -52,7 +57,7 @@ public sealed partial class MainWindow
         var collapse = Ui.IconButton("收起边栏", "\uE76B", ToggleSidebar); collapse.Content = Ui.SidebarIcon(false);
         Grid.SetColumn(collapse, 1); selector.Children.Add(collapse);
         semesters.SelectionChanged += async (_, _) => {
-            if (loading || busy) return;
+            if (loading || busy || semesterReordering) return;
             CancelInlineEdit(); var ticket = BeginNavigation(); page = PageKind.Browser;
             semester = semesters.SelectedItem as string; ws.Settings.Semester = semester; ws.Save();
             current = course = null; ResetSearchForNavigation(); nav.Reset();
@@ -75,8 +80,18 @@ public sealed partial class MainWindow
         BuildCompactSidebar();
         var splitter = new Thumb { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
         AutomationProperties.SetName(splitter, "调整侧栏宽度");
-        splitter.DragDelta += (_, e) => { if (!sidebarOpen || busy || semesterReordering) return; motion.Stop(sidebarHost);
-            sidebar.Width = sidebarHost.Width = Math.Clamp(sidebarHost.ActualWidth + e.HorizontalChange, 220, 420); ws.Settings.Sidebar = sidebar.Width; };
+        splitter.DoubleTapped += (_, e) => {
+            if (!sidebarOpen || busy || semesterReordering) return;
+            e.Handled = true;
+            ws.Settings.Sidebar = 260;
+            ApplySidebar(false);
+        };
+        splitter.DragDelta += (_, e) => {
+            if (!sidebarOpen || busy || semesterReordering) return;
+            motion.Stop(sidebarHost);
+            ws.Settings.Sidebar = Math.Clamp(sidebarHost.ActualWidth + e.HorizontalChange, 220, SidebarLimit);
+            sidebar.Width = sidebarHost.Width = ws.Settings.Sidebar;
+        };
         Grid.SetColumn(splitter, 1); layout.Children.Add(splitter);
         var surface = new Border { Style = Ui.Style("ContentSurfaceStyle"), Margin = new Thickness(0, 0, 8, 8), Child = main };
         Grid.SetColumn(surface, 2); layout.Children.Add(surface);
@@ -89,7 +104,7 @@ public sealed partial class MainWindow
         pageHeader.HorizontalAlignment = HorizontalAlignment.Stretch;
         var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        title.Style = Ui.Style("CourseHeaderStyle"); title.VerticalAlignment = VerticalAlignment.Center;
+        title.Style = Ui.Style("CourseHeaderStyle"); title.TextWrapping = TextWrapping.NoWrap; title.VerticalAlignment = VerticalAlignment.Center;
         heading.Children.Add(heroIcon); heading.Children.Add(title); pageHeader.Children.Add(heading);
         pageHeader.SizeChanged += (_, e) => title.MaxWidth = Math.Max(80, e.NewSize.Width - 64);
         Grid.SetRow(pageHeader, 1); main.Children.Add(pageHeader);
@@ -97,16 +112,31 @@ public sealed partial class MainWindow
         body.Children.Add(overview); body.Children.Add(files); body.Children.Add(emptyState); body.Children.Add(managementHost);
         fileDropOutline.Style = Ui.Style("DropIndicatorStyle"); body.Children.Add(fileDropOutline);
         body.Children.Add(loadIndicator);
+        loadingDelay.Tick += (_, _) => {
+            loadingDelay.Stop();
+            if (!closed && page == PageKind.Browser && loadCts is { IsCancellationRequested: false })
+                loadIndicator.Visibility = Visibility.Visible;
+        };
         operationHost.HorizontalAlignment = HorizontalAlignment.Right;
         operationHost.VerticalAlignment = VerticalAlignment.Bottom;
         operationHost.Margin = new Thickness(16); operationHost.Width = 360;
         Grid.SetRow(operationHost, 1); root.Children.Add(operationHost);
         progressTimer.Tick += (_, _) => RenderProgress();
-        emptyState.Children.Add(new FontIcon { Glyph = "\uE8F1", FontSize = 40, HorizontalAlignment = HorizontalAlignment.Center });
-        emptyTitle.HorizontalAlignment = HorizontalAlignment.Center; emptyState.Children.Add(emptyTitle);
-        emptyAction = Ui.Button("新建课程", () => _ = Safe(semester == null ? ManageSemesters : CreateCourse));
-        emptyAction.HorizontalAlignment = HorizontalAlignment.Center; emptyState.Children.Add(emptyAction);
-        files.ItemTemplate = Ui.DataTemplate("FileDetailsTemplate"); files.ItemContainerStyle = Ui.Style("FileRowStyle"); files.Header = Ui.DetailHeader();
+        emptyGlyph.IsHitTestVisible = emptyTitle.IsHitTestVisible = false;
+        emptyState.Children.Add(emptyGlyph);
+        emptyTitle.HorizontalAlignment = HorizontalAlignment.Center;
+        emptyTitle.TextAlignment = TextAlignment.Center;
+        emptyState.Children.Add(emptyTitle);
+        emptyAction = Ui.Button("新建课程", () => _ = Safe(EmptyAction));
+        emptyAction.HorizontalAlignment = HorizontalAlignment.Center;
+        emptyState.Children.Add(emptyAction);
+        emptyAction.AllowDrop = true;
+        emptyAction.DragOver += (_, e) => FileDragOver(files, e);
+        emptyAction.Drop += FileDrop;
+        emptyAction.DragLeave += (_, _) => HighlightFileDrop(null);
+        files.ItemTemplate = Ui.DataTemplate("FileDetailsTemplate");
+        files.ItemContainerStyle = Ui.Style("FileRowStyle");
+        ConfigureDetails();
         files.ContainerContentChanging += FileContainerChanged;
         overview.ItemTemplate = Ui.DataTemplate("CourseCardTemplate"); overview.ItemContainerStyle = Ui.Style("CourseCardContainerStyle");
         overview.Padding = new Thickness(4); overview.ItemsSource = courseCards;
@@ -117,14 +147,36 @@ public sealed partial class MainWindow
         };
         overview.ItemClick += (_, e) => { if (e.ClickedItem is CourseCard c) _ = Safe(() => Navigate(c.Path)); };
         overview.RightTapped += OverviewContext;
-        files.DoubleTapped += (_, _) => { if (editingPath == null) _ = Safe(OpenSelected); };
-        files.SelectionChanged += (_, _) => { UpdateStatus(); UpdateCommands(); };
+        files.DoubleTapped += (_, e) => {
+            if (editingPath != null || loadCts != null || !viewReady) return;
+            for (var node = e.OriginalSource as DependencyObject; node != null && node != files;
+                 node = VisualTreeHelper.GetParent(node))
+            {
+                if (node is not ListViewItem) continue;
+                e.Handled = true;
+                _ = Safe(OpenSelected);
+                break;
+            }
+        };
+        files.SelectionChanged += (_, _) => { if (loadCts == null) { UpdateStatus(); UpdateCommands(); } };
         files.RightTapped += FileContext; files.DragLeave += (_, _) => HighlightFileDrop(null); files.DragItemsStarting += DragStart;
         files.DragItemsCompleted += (_, _) => EndDragFeedback(); files.DragOver += FileDragOver; files.Drop += FileDrop;
         root.DragLeave += (_, _) => ClearDropHighlights();
         root.PointerCanceled += (_, _) => EndDragFeedback();
         crumbs.ItemClicked += (sender, e) => { if (e.Index < crumbPaths.Count) _ = Safe(() => Navigate(crumbPaths[e.Index])); };
-        search.TextChanged += (_, _) => ScheduleSearch(); extension.TextChanged += (_, _) => ScheduleSearch(); scope.SelectionChanged += (_, _) => ScheduleSearch();
+        search.TextCompositionStarted += (_, _) => composingSearch = true;
+        search.TextCompositionEnded += (_, _) => { composingSearch = false; ScheduleSearch(); };
+        search.TextChanged += (_, _) => { if (search.Text != observedQuery) ScheduleSearch(); };
+        search.KeyDown += (_, e) => {
+            if (composingSearch) return;
+            if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; ScheduleSearch(true); }
+            else if (e.Key == Windows.System.VirtualKey.Escape && (IsSearching || HasFilters))
+            {
+                e.Handled = true;
+                ResetSearchForNavigation();
+                ScheduleSearch(true);
+            }
+        };
         status.Style = Ui.Style("SecondaryTextStyle"); status.Margin = new Thickness(8, 6, 0, 0);
         Grid.SetRow(status, 4); main.Children.Add(status);
         root.KeyDown += KeyDown;
@@ -132,7 +184,7 @@ public sealed partial class MainWindow
     }
     UIElement BuildToolbar()
     {
-        var chrome = new StackPanel { Spacing = 10 };
+        var chrome = new StackPanel { Spacing = 8 };
         var addressRow = new Grid { ColumnSpacing = 6 };
         addressRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto }); addressRow.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) }); addressRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         var navButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
@@ -143,27 +195,57 @@ public sealed partial class MainWindow
         crumbs.MinWidth = 0; crumbs.MaxWidth = double.PositiveInfinity; crumbs.VerticalAlignment = VerticalAlignment.Center;
         var address = new Border { Style = Ui.Style("ContentSurfaceStyle"), Padding = new Thickness(8, 0, 8, 0), Child = crumbs, MinWidth = 80 };
         Grid.SetColumn(address, 1); addressRow.Children.Add(address);
-        search.Width = 190; search.VerticalAlignment = VerticalAlignment.Center; search.PlaceholderText = "搜索课程、老师、文件";
-        var searchGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        search.VerticalAlignment = VerticalAlignment.Center;
+        search.PlaceholderText = "搜索课程、老师、文件";
+        AutomationProperties.SetName(search, "搜索课程、老师、文件");
+        var searchGroup = new Grid { ColumnSpacing = 4 };
+        searchGroup.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        searchGroup.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         searchFilterButton = Ui.IconButton("搜索筛选", "\uE71C", () => { });
         searchFilterButton.Flyout = BuildSearchFilter();
-        searchGroup.Children.Add(search); searchGroup.Children.Add(searchFilterButton);
-        Grid.SetColumn(searchGroup, 2); addressRow.Children.Add(searchGroup); chrome.Children.Add(addressRow);
+        filterMarker.Background = Ui.Resource("AccentFillColorDefaultBrush");
+        searchGroup.Children.Add(search);
+        Grid.SetColumn(searchFilterButton, 1); searchGroup.Children.Add(searchFilterButton);
+        Grid.SetColumn(filterMarker, 1); searchGroup.Children.Add(filterMarker);
+        Grid.SetColumn(searchGroup, 2); addressRow.Children.Add(searchGroup);
+        addressRow.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        addressRow.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        chrome.Children.Add(addressRow);
+        bool wrapped = false;
+        chrome.SizeChanged += (_, e) => {
+            double width = e.NewSize.Width;
+            bool wrap = width < (wrapped ? 580 : 556);
+            if (wrap != wrapped)
+            {
+                wrapped = wrap;
+                Grid.SetColumn(searchGroup, wrap ? 0 : 2);
+                Grid.SetColumnSpan(searchGroup, wrap ? 3 : 1);
+                Grid.SetRow(searchGroup, wrap ? 1 : 0);
+                addressRow.RowSpacing = wrap ? 6 : 0;
+            }
+            searchGroup.Width = wrap ? double.NaN : Math.Clamp(width * .36, 224, 360);
+        };
         var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-        Button Add(string label, string glyph, Func<Task> action) { var b = Ui.IconButton(label, glyph, () => _ = Safe(action)); toolbar.Children.Add(b); return b; }
+        toolbar.Children.Add(fileTools);
+        Button Add(string label, string glyph, Func<Task> action, StackPanel? group = null)
+        {
+            var button = Ui.IconButton(label, glyph, () => _ = Safe(action));
+            (group ?? fileTools).Children.Add(button);
+            return button;
+        }
         newFolderButton = Add("新建文件夹  Ctrl+Shift+N", "\uE8F4", NewFolder);
-        toolbar.Children.Add(new Border { Width = 1, Height = 22, Margin = new Thickness(5, 0, 5, 0), Background = Ui.Resource("DividerStrokeColorDefaultBrush") });
+        fileTools.Children.Add(new Border { Width = 1, Height = 22, Margin = new Thickness(5, 0, 5, 0), Background = Ui.Resource("DividerStrokeColorDefaultBrush") });
         cutButton = Add("剪切  Ctrl+X", "\uE8C6", () => { CopySelection(true); return Task.CompletedTask; });
         copyButton = Add("复制  Ctrl+C", "\uE8C8", () => { CopySelection(false); return Task.CompletedTask; });
         pasteButton = Add("粘贴  Ctrl+V", "\uE77F", Paste);
         renameButton = Add("重命名  F2", "\uE8AC", RenameSelected);
         deleteButton = Add("删除  Delete", "\uE74D", () => DeletePaths(Selected().Select(x => x.FullPath).ToArray()));
-        var sortButton = Add("排序", "\uE8CB", () => Task.CompletedTask);
+        sortButton = Add("排序", "\uE8CB", () => Task.CompletedTask);
         var sortMenu = new MenuFlyout(); FillSortMenu(sortMenu.Items); sortButton.Flyout = sortMenu;
         sortMenu.Opening += (_, _) => { sortMenu.Items.Clear(); FillSortMenu(sortMenu.Items); };
-        undoButton = Add("撤销  Ctrl+Z", "\uE7A7", UndoWithFeedback);
-        chrome.SizeChanged += (_, e) => search.Width = e.NewSize.Width < 520 ? 100 : 190;
-        chrome.Children.Add(toolbar);
+        undoButton = Add("撤销  Ctrl+Z", "\uE7A7", UndoWithFeedback, toolbar);
+        chrome.Children.Add(new ScrollViewer { Content = toolbar, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
         var operation = new StackPanel { Spacing = 10 };
         var operationHeader = new Grid();
         operationHeader.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
@@ -180,12 +262,21 @@ public sealed partial class MainWindow
     }
     void UpdateCommands()
     {
-        if (newFolderButton == null) return;
+        if (undoButton == null) return;
         undoButton.IsEnabled = !busy && engine.UndoCount > 0;
         search.IsEnabled = !busy;
         managementHost.IsEnabled = !busy;
-        var inFolder = page == PageKind.Browser && current != null && !IsSearching && !busy;
-        int n = Selected().Length;
+        var browsing = page == PageKind.Browser;
+        bool showFiles = browsing && (current != null || IsSearching);
+        bool ready = showFiles && !busy && loadCts == null && viewReady;
+        var inFolder = ready && current != null && !IsSearching;
+        int n = ready ? files.SelectedItems.Count : 0;
+        fileTools.Visibility = showFiles ? Visibility.Visible : Visibility.Collapsed;
+        undoButton.Visibility = showFiles || engine.UndoCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        sortButton.IsEnabled = ready && entries.Count > 0;
+        filterMarker.Visibility = HasFilters
+            ? Visibility.Visible : Visibility.Collapsed;
+        UpdateEmptyState();
         newFolderButton.IsEnabled = inFolder;
         pasteButton.IsEnabled = inFolder && clipboard.Length > 0;
         copyButton.IsEnabled = cutButton.IsEnabled = deleteButton.IsEnabled = !busy && n > 0 && page == PageKind.Browser;
@@ -195,7 +286,7 @@ public sealed partial class MainWindow
     void FillSortMenu(IList<MenuFlyoutItemBase> items)
     {
         var choices = new List<ToggleMenuFlyoutItem>();
-        foreach (var key in new[] { "名称", "类型", "大小", "修改日期" })
+        foreach (var key in detailNames)
         {
             var item = new ToggleMenuFlyoutItem { Text = key, IsChecked = sort == key };
             item.Click += (_, _) => { sort = key; foreach (var x in choices) x.IsChecked = x == item; RenderEntries(); };

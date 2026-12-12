@@ -48,7 +48,12 @@ public sealed partial class MainWindow
             if (refreshDeferred) { refreshDeferred = false; _ = Safe(Refresh); }
         }));
         semesterEditor.Children.Add(editActions);
+        bool composing = false;
+        semesterName.TextCompositionStarted += (_, _) => composing = true;
+        semesterName.TextCompositionEnded += (_, _) => composing = false;
+        semesterName.Unloaded += (_, _) => composing = false;
         semesterName.KeyDown += (_, e) => {
+            if (composing) return;
             if (e.Key != Windows.System.VirtualKey.Enter || busy) return;
             e.Handled = true; _ = Safe(SaveSemester);
         };
@@ -60,6 +65,8 @@ public sealed partial class MainWindow
         // The entire padded list is one insertion surface, including space above the first row.
         semesterList.Padding = new Thickness(0, 12, 0, 12);
         listHost.Children.Add(semesterList);
+        semesterLanding.BorderBrush = Ui.Resource("AccentFillColorDefaultBrush");
+        listHost.Children.Add(semesterLanding);
         Grid.SetRow(listHost, 1); content.Children.Add(listHost);
         noSemesters.HorizontalAlignment = HorizontalAlignment.Center; noSemesters.VerticalAlignment = VerticalAlignment.Center;
         noSemesters.IsHitTestVisible = false; Grid.SetRow(noSemesters, 1); content.Children.Add(noSemesters);
@@ -123,7 +130,10 @@ public sealed partial class MainWindow
         ++refreshVersion;
         CancelInlineEdit(); BeginNavigation(); ResetSearchForNavigation();
         page = target; semesterEditor.Visibility = Visibility.Collapsed;
-        await Refresh(); motion.Entrance(managementHost, 8);
+        var ticket = navigationVersion;
+        UpdateNavigationSelection();
+        await Refresh();
+        if (!closed && ticket == navigationVersion && page == target) motion.Entrance(managementHost, 8);
     }
     Task ManageSemesters() => OpenManagement(PageKind.Semesters);
     Task ShowTrash() => OpenManagement(PageKind.Trash);
