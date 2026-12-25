@@ -80,21 +80,40 @@ public sealed class Workspace : IDisposable
     }
     public Entry Describe(string p)
     {
-        Guard.Check(p);
-        var info = new FileInfo(p);
-        var dir = Directory.Exists(p);
-        var parts = Relative(p).Split(Path.DirectorySeparatorChar);
-        return new(p, Path.GetFileName(p), dir, dir ? 0 : info.Length,
-                   dir ? Directory.GetLastWriteTime(p) : info.LastWriteTime,
-                   parts.ElementAtOrDefault(0) ?? "", parts.ElementAtOrDefault(1) ?? "",
-                   string.Join(Path.DirectorySeparatorChar, parts.Skip(2)));
+        var path = Guard.Check(p);
+        return DescribeChecked(path, Directory.Exists(path));
     }
-    public List<Entry> Browse(string p, CancellationToken ct = default) => Directory.EnumerateFileSystemEntries(Guard.Check(p, true))
-                                               .Where(x => (File.GetAttributes(x) &
-                                                            FileAttributes.ReparsePoint) == 0 &&
-                                                           !Path.GetFileName(x).StartsWith(".cfm-"))
-                                               .Select(x => { ct.ThrowIfCancellationRequested(); return Describe(x); })
-                                               .ToList();
+
+    // The caller has validated the parent and rejected reparse points. Metadata only:
+    // all writes still pass through PathGuard at the point of use.
+    internal Entry DescribeChecked(string path, bool directory)
+    {
+        FileSystemInfo info = directory ? new DirectoryInfo(path) : new FileInfo(path);
+        var parts = Path.GetRelativePath(Courses, path).Split(Path.DirectorySeparatorChar, 3);
+        return new(path, info.Name, directory, info is FileInfo file ? file.Length : 0,
+                   info.LastWriteTime, parts[0], parts.ElementAtOrDefault(1) ?? "",
+                   parts.ElementAtOrDefault(2) ?? "");
+    }
+
+    public List<Entry> Browse(string p, CancellationToken ct = default)
+    {
+        List<Entry> result = [];
+        foreach (var path in Directory.EnumerateFileSystemEntries(Guard.Check(p, true)))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Path.GetFileName(path).StartsWith(".cfm-", StringComparison.OrdinalIgnoreCase)) continue;
+            try
+            {
+                var attributes = File.GetAttributes(path);
+                if ((attributes & FileAttributes.ReparsePoint) == 0)
+                    result.Add(DescribeChecked(path, (attributes & FileAttributes.Directory) != 0));
+            }
+            catch (FileNotFoundException) { } // Renamed or deleted during enumeration.
+            catch (DirectoryNotFoundException) { }
+        }
+        return result;
+    }
+
     public List<Entry> Search(string root, string keyword, string extension, CancellationToken ct)
     {
         Guard.Check(root, true);

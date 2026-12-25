@@ -35,6 +35,12 @@ public sealed partial class MainWindow
         semesterList.ItemContainerStyle = Ui.Style("SemesterRowStyle");
         semesterList.ItemsSource = semesterRows;
         semesterList.RightTapped += SemesterContext;
+        semesterList.KeyDown += (_, e) => {
+            if (busy || semesterReordering || semesterEditor.Visibility == Visibility.Visible ||
+                semesterList.SelectedItem is not SemesterRow row) return;
+            if (e.Key == Windows.System.VirtualKey.F2) { e.Handled = true; ShowSemesterEditor(row); }
+            else if (e.Key == Windows.System.VirtualKey.Delete) { e.Handled = true; _ = Safe(() => DeletePaths([row.Path])); }
+        };
         semesterList.ContainerContentChanging += (_, e) => {
             if (e.InRecycleQueue) return;
             Ui.AttachPressFeedback(e.ItemContainer); Ui.RoundItem(e.ItemContainer);
@@ -43,10 +49,12 @@ public sealed partial class MainWindow
         semesterEditor.Children.Add(semesterName); semesterEditor.Children.Add(semesterError);
         var editActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         editActions.Children.Add(ManagementButton("保存", "\uE74E", SaveSemester));
-        editActions.Children.Add(Ui.Button("取消", () => {
+        void CancelSemesterEdit()
+        {
             semesterEditor.Visibility = Visibility.Collapsed;
             if (refreshDeferred) { refreshDeferred = false; _ = Safe(Refresh); }
-        }));
+        }
+        editActions.Children.Add(Ui.Button("取消", CancelSemesterEdit));
         semesterEditor.Children.Add(editActions);
         bool composing = false;
         semesterName.TextCompositionStarted += (_, _) => composing = true;
@@ -54,6 +62,7 @@ public sealed partial class MainWindow
         semesterName.Unloaded += (_, _) => composing = false;
         semesterName.KeyDown += (_, e) => {
             if (composing) return;
+            if (e.Key == Windows.System.VirtualKey.Escape) { e.Handled = true; CancelSemesterEdit(); return; }
             if (e.Key != Windows.System.VirtualKey.Enter || busy) return;
             e.Handled = true; _ = Safe(SaveSemester);
         };
@@ -127,12 +136,21 @@ public sealed partial class MainWindow
     async Task OpenManagement(PageKind target)
     {
         if (busy) return;
-        ++refreshVersion;
+        if (target == page && managementHost.Visibility == Visibility.Visible && managementHost.IsEnabled)
+        {
+            if (semesterEditor.Visibility != Visibility.Visible) await RefreshManagement(false);
+            return;
+        }
         CancelInlineEdit(); BeginNavigation(); ResetSearchForNavigation();
-        page = target; semesterEditor.Visibility = Visibility.Collapsed;
+        page = target; viewReady = false; semesterEditor.Visibility = Visibility.Collapsed;
         var ticket = navigationVersion;
         UpdateNavigationSelection();
-        await Refresh();
+        SelectCourseNavigation();
+        browserChrome.Visibility = overview.Visibility = files.Visibility = emptyState.Visibility = Visibility.Collapsed;
+        heroIcon.Visibility = managementHost.Visibility = Visibility.Collapsed;
+        title.Text = target == PageKind.Semesters ? "学期管理" : target == PageKind.Trash ? "回收站" : "设置";
+        status.Text = "";
+        await RefreshManagement(reloadSidebar: refreshDeferred);
         if (!closed && ticket == navigationVersion && page == target) motion.Entrance(managementHost, 8);
     }
     Task ManageSemesters() => OpenManagement(PageKind.Semesters);
@@ -154,20 +172,27 @@ public sealed partial class MainWindow
         var b = Ui.Button(label, () => _ = Safe(action));
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16 }); row.Children.Add(Ui.Text(label));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, label);
         b.Content = row; b.CornerRadius = new CornerRadius(6); b.Padding = new Thickness(12, 8, 12, 8); return b;
     }
-    async Task RefreshManagement()
+    async Task RefreshManagement(bool reloadSidebar = true)
     {
         if (semesterReordering) { refreshDeferred = true; return; }
         var ticket = ++managementVersion;
-        // Keep the sidebar synchronized when a manager changes courses or semesters.
-        var activeRoot = semester == null ? null : Path.Combine(ws.Courses, semester);
-        var coursePaths = activeRoot == null ? Array.Empty<string>() : await Task.Run(() => ws.Directories(activeRoot));
-        var folderMap = await Task.Run(() => coursePaths.ToDictionary(p => p, p => ws.Directories(p)));
-        if (ticket != managementVersion || closed || page == PageKind.Browser) return;
-        SyncCourseNavigation(coursePaths, folderMap);
+        if (reloadSidebar)
+        {
+            refreshDeferred = false;
+            var activeRoot = semester == null ? null : Path.Combine(ws.Courses, semester);
+            var coursePaths = activeRoot == null ? Array.Empty<string>() : await Task.Run(() => ws.Directories(activeRoot));
+            if (ticket != managementVersion || closed) return;
+            var folderMap = await Task.Run(() => coursePaths.ToDictionary(p => p, p => ws.Directories(p)));
+            if (ticket != managementVersion || closed || page == PageKind.Browser) return;
+            SyncCourseNavigation(coursePaths, folderMap);
+            SyncCourseCards(coursePaths);
+            sidebarSemester = semester;
+        }
         browserChrome.Visibility = Visibility.Collapsed; overview.Visibility = files.Visibility = emptyState.Visibility = Visibility.Collapsed;
-        heroIcon.Visibility = Visibility.Collapsed; managementHost.Visibility = Visibility.Visible;
+        heroIcon.Visibility = Visibility.Collapsed;
         UpdateNavigationSelection();
         if (page == PageKind.Semesters)
         {
@@ -197,7 +222,9 @@ public sealed partial class MainWindow
             if (closed || ticket != managementVersion || page != PageKind.Trash) return;
             try { EnsureTrashPage(); }
             catch (Exception ex) { throw new InvalidOperationException("创建回收站界面失败。", ex); }
-            trashList.ItemsSource = items.Select(x => new TrashRow(x, TrashLocation(x))).ToArray();
+            if (trashList.ItemsSource is not TrashRow[] oldRows ||
+                !oldRows.Select(x => x.Item.Id).SequenceEqual(items.Select(x => x.Id)))
+                trashList.ItemsSource = items.Select(x => new TrashRow(x, TrashLocation(x))).ToArray();
             clearTrashButton!.IsEnabled = items.Count > 0;
             noTrash.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             ShowManagementPage(trashPage!); status.Text = $"{items.Count} 个已删除项目";
@@ -208,13 +235,14 @@ public sealed partial class MainWindow
             if (settingsPage == null) { settingsPage = BuildSettingsPage(); managementPages.Children.Add(settingsPage); }
             ShowManagementPage(settingsPage); status.Text = "";
         }
+        managementHost.Visibility = Visibility.Visible;
         UpdateCommands();
     }
     void ShowSemesterEditor(SemesterRow? row)
     { editingSemester = row?.Path; semesterName.Text = row?.Name ?? ""; semesterError.Text = ""; semesterEditor.Visibility = Visibility.Visible; semesterName.Focus(FocusState.Programmatic); semesterName.SelectAll(); }
     void SemesterContext(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
     {
-        if (busy || semesterReordering) return;
+        if (busy || semesterReordering || semesterEditor.Visibility == Visibility.Visible) return;
         var element = e.OriginalSource as DependencyObject;
         while (element != null && element != semesterList)
         {

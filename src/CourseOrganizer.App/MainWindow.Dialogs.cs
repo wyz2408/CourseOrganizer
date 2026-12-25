@@ -36,7 +36,8 @@ public sealed partial class MainWindow
         paths = RemoveNested(paths);
         if (paths.Length == 0)
             return;
-        string detail = string.Join("\n", paths.Select(p => ws.Relative(p)));
+        string detail = string.Join("\n", paths.Take(8).Select(p => ws.Relative(p)));
+        if (paths.Length > 8) detail += $"\n… 另有 {paths.Length - 8} 项";
         if (!await Confirm("移入回收站", detail + "\n\n将所选项目及其内容移入回收站？"))
             return;
         await Mutate(async () =>
@@ -48,14 +49,18 @@ public sealed partial class MainWindow
                          }
                      });
     }
-    static string[] RemoveNested(string[] paths) =>
-        paths.Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(p => !paths.Any(q => !p.Equals(q, StringComparison.OrdinalIgnoreCase) &&
-                                        PathGuard.Under(p, q)))
-            .ToArray();
+    static string[] RemoveNested(string[] paths)
+    {
+        var selected = paths.Select(p => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return selected.Where(path => {
+            for (var parent = Path.GetDirectoryName(path); parent != null; parent = Path.GetDirectoryName(parent))
+                if (selected.Contains(parent)) return false;
+            return true;
+        }).ToArray();
+    }
     async Task TransferBatch(string[] paths, string target, bool move)
     {
-        paths = RemoveNested(paths);
         if (paths.Length == 0 || busy) return;
         busy = true; semesters.IsEnabled = false; operationCts = new();
         var ct = operationCts.Token;
@@ -65,6 +70,9 @@ public sealed partial class MainWindow
         string activeSource = "";
         try
         {
+            paths = await Task.Run(() => RemoveNested(paths).Where(p => !move ||
+                !string.Equals(Path.GetDirectoryName(p), target, StringComparison.OrdinalIgnoreCase)).ToArray(), ct);
+            if (paths.Length == 0) return;
             var sizes = await Task.Run(() => paths.Select(p => { activeSource = p; return FileEngine.Measure(p, ct); }).ToArray(), ct);
             long totalBytes = sizes.Sum(s => s.Bytes), totalFiles = sizes.Sum(s => s.Files);
             long doneBytes = 0, doneFiles = 0;
@@ -77,7 +85,8 @@ public sealed partial class MainWindow
                 var size = sizes[index];
                 var choice = ConflictChoice.Skip;
                 var dest = Path.Combine(target, Path.GetFileName(source));
-                if (await Task.Run(() => PathGuard.Exists(dest), ct))
+                if (source.Equals(dest, StringComparison.OrdinalIgnoreCase)) choice = ConflictChoice.KeepBoth;
+                else if (await Task.Run(() => PathGuard.Exists(dest), ct))
                 {
                     if (forRemaining is ConflictChoice remembered) choice = remembered;
                     else
@@ -130,7 +139,7 @@ public sealed partial class MainWindow
             finally
             {
                 operationCts.Dispose(); operationCts = null;
-                busy = false; semesters.IsEnabled = true; UpdateCommands();
+                busy = false; semesters.IsEnabled = true; UpdateCommands(); ResumeWorkspaceRefresh();
             }
         }
     }

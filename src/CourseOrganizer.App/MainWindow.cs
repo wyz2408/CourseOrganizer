@@ -78,7 +78,7 @@ public sealed partial class MainWindow : Window
             closed = true;
             loadingDelay.Stop();
             loadCts?.Cancel();
-            progressTimer.Stop(); themeTimer.Stop(); semesterScrollTimer.Stop();
+            operationDelay.Stop(); progressTimer.Stop(); themeTimer.Stop(); semesterScrollTimer.Stop();
             monitor?.Dispose();
             appearance?.Dispose();
             motion.Dispose();
@@ -119,6 +119,7 @@ public sealed partial class MainWindow : Window
         {
             startupStage = "检查数据目录、实例锁与配置";
             ws = await Task.Run(() => new Workspace(AppContext.BaseDirectory));
+            if (closed) { ws.Dispose(); return; }
             startupStage = "初始化文件操作服务";
             engine = new(ws);
             startupStage = "加载应用图标";
@@ -152,30 +153,48 @@ public sealed partial class MainWindow : Window
             await RefreshSemesters(ws.Settings.Semester);
             nav.Reset();
             await Refresh();
+            if (closed) return;
             startupStage = "启动文件系统监听";
-            monitor = new(ws.Courses,
-                          () => DispatcherQueue.TryEnqueue(() =>
-                                                           {
-                                                               if (closed)
-                                                                   return;
-                                                               if (editingPath != null || semesterReordering || semesterEditor.Visibility == Visibility.Visible)
-                                                               {
-                                                                   refreshDeferred = true;
-                                                                   return;
-                                                               }
-                                                               if (busy) return;
-                                                               _ = Safe(async () =>
-                                                                        {
-                                                                            await RefreshSemesters(semester);
-                                                                            await Refresh();
-                                                                        });
-                                                           }));
+            var queue = DispatcherQueue;
+            monitor = new(ws.Courses, () => queue.TryEnqueue(OnWorkspaceChanged));
 
         }
         catch (Exception ex)
         {
-            ShowStartupFailure(ex);
+            if (!closed) ShowStartupFailure(ex);
         }
+    }
+
+    bool DeferWorkspaceRefresh => editingPath != null || semesterReordering ||
+        semesterEditor.Visibility == Visibility.Visible || dragId != null || dropPending ||
+        composingSearch || loadCts != null || busy;
+
+    void OnWorkspaceChanged()
+    {
+        if (closed) return;
+        if (DeferWorkspaceRefresh)
+        {
+            refreshDeferred = true;
+            return;
+        }
+        refreshDeferred = false;
+        _ = Safe(async () => {
+            var ticket = navigationVersion;
+            await RefreshSemesters(semester);
+            if (closed || ticket != navigationVersion) return;
+            if (DeferWorkspaceRefresh)
+            {
+                refreshDeferred = true;
+                return;
+            }
+            await Refresh();
+        });
+    }
+
+    void ResumeWorkspaceRefresh()
+    {
+        if (!closed && refreshDeferred)
+            DispatcherQueue.TryEnqueue(() => { if (refreshDeferred) OnWorkspaceChanged(); });
     }
 
     void SaveWindow()
@@ -259,7 +278,7 @@ public sealed partial class MainWindow : Window
             try { await RefreshSemesters(semester); await Refresh(); }
             finally {
                 operationCts.Dispose(); operationCts = null;
-                busy = false; semesters.IsEnabled = true; UpdateCommands();
+                busy = false; semesters.IsEnabled = true; UpdateCommands(); ResumeWorkspaceRefresh();
             }
         }
     }

@@ -20,7 +20,7 @@
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="Padding" Value="12,8"/>
         <Setter Property="MinHeight" Value="36"/>
-        <Setter Property="CornerRadius" Value="4"/>
+        <Setter Property="CornerRadius" Value="6"/>
     </Style>
     <Style x:Key="IconButtonStyle" TargetType="Button">
         <Setter Property="Background" Value="Transparent"/>
@@ -30,11 +30,11 @@
         <Setter Property="MinHeight" Value="36"/>
         <Setter Property="Height" Value="36"/>
         <Setter Property="Padding" Value="0"/>
-        <Setter Property="CornerRadius" Value="4"/>
+        <Setter Property="CornerRadius" Value="6"/>
     </Style>
     <Style x:Key="SelectedSurfaceStyle" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}"/>
-        <Setter Property="CornerRadius" Value="4"/>
+        <Setter Property="CornerRadius" Value="6"/>
         <Setter Property="IsHitTestVisible" Value="False"/>
     </Style>
     <Style x:Key="SelectionIndicatorStyle" TargetType="Border">
@@ -49,7 +49,7 @@
     <Style x:Key="DropIndicatorStyle" TargetType="Border">
         <Setter Property="BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}"/>
         <Setter Property="BorderThickness" Value="2"/>
-        <Setter Property="CornerRadius" Value="4"/>
+        <Setter Property="CornerRadius" Value="6"/>
         <Setter Property="IsHitTestVisible" Value="False"/>
     </Style>
     <Style x:Key="SecondaryTextStyle" TargetType="TextBlock">
@@ -108,8 +108,15 @@
                 BorderBrush="{Binding Color}" BorderThickness="1" CornerRadius="10">
         <Grid RowSpacing="12">
             <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <TextBlock x:Name="CourseIcon" Text="{Binding Icon}" FontFamily="Segoe Fluent Icons"
-                       Foreground="{Binding Color}" FontSize="32" VerticalAlignment="Center"/>
+            <Grid Width="44" Height="44" HorizontalAlignment="Left">
+                <Border Background="{Binding Color}" Opacity="0.12" CornerRadius="10"/>
+                <TextBlock x:Name="CourseIcon" Text="{Binding Icon}" FontFamily="Segoe Fluent Icons"
+                           Foreground="{Binding Color}" FontSize="26" VerticalAlignment="Center"
+                           HorizontalAlignment="Center"/>
+            </Grid>
+            <FontIcon Glyph="&#xE76C;" FontSize="12" HorizontalAlignment="Right"
+                      VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                      IsHitTestVisible="False"/>
             <StackPanel Grid.Row="1" Spacing="4">
                 <TextBlock x:Name="CourseName" Text="{Binding Name}" FontSize="16" FontWeight="SemiBold"
                            ToolTipService.ToolTip="{Binding Name}"
@@ -135,9 +142,11 @@
 
                 </StackPanel>
             </Grid>
-            <TextBlock Grid.Column="1" Text="{Binding Type}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-            <TextBlock Grid.Column="2" Text="{Binding SizeText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="3" Text="{Binding ModifiedText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+            <Border x:Name="DropRing" Grid.ColumnSpan="4" Margin="-3,-4" Opacity="0"
+                    Style="{StaticResource DropIndicatorStyle}" CornerRadius="8"/>
+            <TextBlock Grid.Column="1" Text="{Binding Type}" ToolTipService.ToolTip="{Binding Type}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Grid.Column="2" Text="{Binding SizeText}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="3" Text="{Binding ModifiedText}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
         </Grid>
     </DataTemplate>
     <DataTemplate x:Key="SearchDetailsTemplate">
@@ -154,9 +163,11 @@
                     <TextBlock Text="{Binding Location}" ToolTipService.ToolTip="{Binding Location}" Style="{StaticResource SecondaryTextStyle}" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Grid>
-            <TextBlock Grid.Column="1" Text="{Binding Type}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-            <TextBlock Grid.Column="2" Text="{Binding SizeText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="3" Text="{Binding ModifiedText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+            <Border x:Name="DropRing" Grid.ColumnSpan="4" Margin="-3,-4" Opacity="0"
+                    Style="{StaticResource DropIndicatorStyle}" CornerRadius="8"/>
+            <TextBlock Grid.Column="1" Text="{Binding Type}" ToolTipService.ToolTip="{Binding Type}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Grid.Column="2" Text="{Binding SizeText}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="3" Text="{Binding ModifiedText}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
         </Grid>
     </DataTemplate>
     <DataTemplate x:Key="CourseIconOptionTemplate">
@@ -170,8 +181,8 @@
         <Border Style="{StaticResource ContentSurfaceStyle}" CornerRadius="10">
         <Grid Padding="8,12" ColumnSpacing="16">
             <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="110"/></Grid.ColumnDefinitions>
-            <FontIcon Glyph="&#xE700;" FontFamily="Segoe Fluent Icons" FontSize="20" VerticalAlignment="Center" ToolTipService.ToolTip="拖动排序"/>
-            <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="16" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <FontIcon Glyph="&#xE700;" FontFamily="Segoe Fluent Icons" FontSize="20" VerticalAlignment="Center" ToolTipService.ToolTip="拖动排序 · 右键重命名或删除" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Grid.Column="1" Text="{Binding Name}" ToolTipService.ToolTip="{Binding Name}" FontSize="16" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
             <TextBlock Grid.Column="2" Text="{Binding Summary}" Style="{StaticResource SecondaryTextStyle}" VerticalAlignment="Center"/>
         </Grid>
         </Border>

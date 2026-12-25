@@ -29,6 +29,8 @@ public sealed partial class MainWindow
         var glyph = new FontIcon { Glyph = CourseIcons.Resolve(stored.Icon).Glyph, FontSize = 28,
             FontFamily = new FontFamily("Segoe Fluent Icons"), Foreground = Ui.Color(chosenColor) };
         var previewName = Ui.Text(path == null ? "新课程" : Path.GetFileName(path), 18);
+        previewName.TextWrapping = TextWrapping.NoWrap;
+        previewName.TextTrimming = TextTrimming.CharacterEllipsis;
         previewName.VerticalAlignment = VerticalAlignment.Center; previewName.MaxWidth = 270;
         var preview = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
         preview.Children.Add(glyph); preview.Children.Add(previewName);
@@ -37,7 +39,7 @@ public sealed partial class MainWindow
         var colors = new Grid { ColumnSpacing = 8, RowSpacing = 8, HorizontalAlignment = HorizontalAlignment.Stretch };
         for (int i = 0; i < 5; i++) colors.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         colors.RowDefinitions.Add(new() { Height = GridLength.Auto }); colors.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        string[] palette = ["#2876C8", "#2F8C87", "#39854A", "#9B7626", "#C5652A", "#C74747", "#AA4784", "#7655B5", "#596E99", "#626B77"];
+        string[] palette = ["#0078D4", "#2F8C87", "#39854A", "#9B7626", "#C5652A", "#C74747", "#AA4784", "#7655B5", "#596E99", "#626B77"];
         string[] colorNames = ["蓝色", "青色", "绿色", "金色", "橙色", "红色", "玫红", "紫色", "灰蓝", "灰色"];
         var picker = new ColorPicker { IsAlphaEnabled = false, IsHexInputVisible = false,
             IsColorChannelTextInputVisible = false, IsColorSliderVisible = true,

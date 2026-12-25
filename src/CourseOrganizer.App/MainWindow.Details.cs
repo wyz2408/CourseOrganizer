@@ -19,12 +19,7 @@ public sealed partial class MainWindow
         {
             string key = detailNames[i];
             detailHeader.ColumnDefinitions.Add(new());
-            var button = Ui.Button(key, () => {
-                if (busy || loadCts != null || !viewReady || editingPath != null) return;
-                descending = sort == key && !descending;
-                sort = key;
-                RenderEntries();
-            });
+            var button = Ui.Button(key, () => ChangeSort(key, sort == key && !descending));
             var label = Ui.Text(key, 12);
             label.TextWrapping = TextWrapping.NoWrap;
             label.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -62,6 +57,8 @@ public sealed partial class MainWindow
         for (int i = 0; i < detailNames.Length; i++)
         {
             bool active = sort == detailNames[i];
+            sortLabels[i].FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+            sortLabels[i].Opacity = active ? 1 : .78;
             sortLabels[i].Text = detailNames[i] + (active ? (descending ? " ↓" : " ↑") : "");
             var button = (Button)detailHeader.Children[i];
             AutomationProperties.SetName(button, detailNames[i] + (active ? (descending ? "，降序" : "，升序") : ""));

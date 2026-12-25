@@ -7,6 +7,7 @@ public sealed partial class MainWindow
 {
     readonly TextBlock operationTitle = Ui.Text("正在处理", 16), operationCount = Ui.Text("");
     readonly DispatcherTimer progressTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    readonly DispatcherTimer operationDelay = new() { Interval = TimeSpan.FromMilliseconds(150) };
     LatestProgress? activeProgress;
     sealed class LatestProgress : IProgress<OperationProgress>
     {
@@ -24,7 +25,8 @@ public sealed partial class MainWindow
         progress.Value = 0; progress.IsIndeterminate = true;
         progress.Visibility = cancel.Visibility = Visibility.Visible;
         cancel.Content = "取消"; cancel.IsEnabled = true;
-        operationHost.Visibility = Visibility.Visible;
+        operationDelay.Stop();
+        operationDelay.Start();
         activeProgress = new(); progressTimer.Start();
     }
     void RenderProgress()
@@ -43,6 +45,8 @@ public sealed partial class MainWindow
         n >= 1048576 ? $"{n / 1048576d:F1} MB" : n >= 1024 ? $"{n / 1024d:F1} KB" : $"{n} B";
     void EndOperation()
     {
+        operationDelay.Stop();
+        motion.Stop(operationHost, true);
         progressTimer.Stop(); activeProgress = null;
         operationHost.Visibility = progress.Visibility = cancel.Visibility = Visibility.Collapsed;
         progressText.Text = operationCount.Text = "";

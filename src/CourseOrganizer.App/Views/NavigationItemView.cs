@@ -26,6 +26,8 @@ public sealed class NavigationItemView : Grid
         var content = new Grid { ColumnSpacing = 10 };
         content.ColumnDefinitions.Add(new() { Width = new GridLength(20) });
         content.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        icon.VerticalAlignment = label.VerticalAlignment = VerticalAlignment.Center;
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
         icon.Text = glyph;
         if (fontIcon)
             icon.FontFamily = new FontFamily("Segoe Fluent Icons");
@@ -70,6 +72,7 @@ public sealed class NavigationItemView : Grid
         if (selected == value)
             return;
         selected = value;
+        AutomationProperties.SetItemStatus(Button, value ? "已选中" : "");
         motion.Fade(indicator, value ? 1 : 0, animate);
         motion.Fade(selectedSurface, value ? 1 : 0, animate);
     }

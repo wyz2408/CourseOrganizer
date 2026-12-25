@@ -29,7 +29,7 @@ public sealed partial class MainWindow
         finally
         {
             EndOperation(); operationCts.Dispose(); operationCts = null;
-            busy = false; semesters.IsEnabled = true; UpdateCommands();
+            busy = false; semesters.IsEnabled = true; UpdateCommands(); ResumeWorkspaceRefresh();
             if (!closed) { await RefreshSemesters(semester); await Refresh(); }
         }
     }

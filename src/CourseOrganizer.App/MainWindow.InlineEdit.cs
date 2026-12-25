@@ -49,9 +49,13 @@ public sealed partial class MainWindow
         if (current == null || page != PageKind.Browser || IsSearching) return;
         CancelInlineEdit();
         var parent = current;
-        string name = await Task.Run(() => { var n = "新建文件夹"; int i = 2; while (PathGuard.Exists(Path.Combine(parent, n))) n = $"新建文件夹 ({i++})"; return n; });
         string? created = null;
-        await Mutate(async () => { created = await engine.CreateFolder(parent, name); });
+        await Mutate(async () => {
+            string name = "新建文件夹";
+            int i = 2;
+            while (PathGuard.Exists(Path.Combine(parent, name))) name = $"新建文件夹 ({i++})";
+            created = await engine.CreateFolder(parent, name);
+        });
         if (created != null) BeginInlineEdit(created);
     }
     Task RenameSelected()
@@ -62,17 +66,22 @@ public sealed partial class MainWindow
     void BeginInlineEdit(string path)
     {
         CancelInlineEdit();
-        var entry = entries.FirstOrDefault(x => x.FullPath.Equals(path, StringComparison.OrdinalIgnoreCase));
+        var entry = (files.ItemsSource as Entry[])?.FirstOrDefault(x => x.FullPath.Equals(path, StringComparison.OrdinalIgnoreCase));
         if (entry == null) return;
-        files.SelectedItem = entry; files.ScrollIntoView(entry); files.UpdateLayout();
+        var ticket = refreshVersion;
+        files.SelectedItem = entry; files.ScrollIntoView(entry);
         void Start()
         {
-            if (page != PageKind.Browser || files.ContainerFromItem(entry) is not DependencyObject container) return;
+            if (closed || busy || ticket != refreshVersion || page != PageKind.Browser ||
+                !Equals(files.SelectedItem, entry)) return;
+            if (files.ContainerFromItem(entry) == null) files.UpdateLayout();
+            if (files.ContainerFromItem(entry) is not DependencyObject container) return;
             WireNameEditor(container);
             if (Ui.FindNamed(container, "NameEditor") is not TextBox editor) return;
             activeNameLabel = Ui.FindNamed(container, "FileName") as TextBlock;
             activeNameError = Ui.FindNamed(container, "NameError") as TextBlock;
             activeNameEditor = editor; editingPath = path;
+            UpdateCommands();
             editor.Text = entry.Name; editor.Visibility = Visibility.Visible;
             if (activeNameLabel != null) activeNameLabel.Visibility = Visibility.Collapsed;
             if (activeNameError != null) { activeNameError.Text = ""; activeNameError.Visibility = Visibility.Collapsed; }
@@ -84,12 +93,14 @@ public sealed partial class MainWindow
     }
     void CancelInlineEdit()
     {
+        if (editingPath == null) return;
         editingPath = null;
         var editor = activeNameEditor; activeNameEditor = null;
         if (editor != null) { editor.Visibility = Visibility.Collapsed; editor.IsEnabled = true; }
         if (activeNameLabel != null) activeNameLabel.Visibility = Visibility.Visible;
         if (activeNameError != null) activeNameError.Visibility = Visibility.Collapsed;
         activeNameLabel = activeNameError = null;
+        if (!closed) UpdateCommands();
         if (refreshDeferred && !committingName && !closed)
         {
             refreshDeferred = false;
@@ -110,11 +121,13 @@ public sealed partial class MainWindow
             if (PathGuard.Exists(target) && !string.Equals(source, target, StringComparison.OrdinalIgnoreCase)) throw new IOException("已存在同名项目，请换一个名称。");
             // Keep the row in place on validation failure; actual mutation uses the existing safe engine.
             await Mutate(() => engine.Rename(source, name));
-            CancelInlineEdit(); await Refresh();
-            files.SelectedItem = entries.FirstOrDefault(x => x.FullPath.Equals(target, StringComparison.OrdinalIgnoreCase));
+            CancelInlineEdit(); refreshDeferred = false; await Refresh();
+            if (!closed && page == PageKind.Browser && viewReady)
+                files.SelectedItem = entries.FirstOrDefault(x => x.FullPath.Equals(target, StringComparison.OrdinalIgnoreCase));
         }
         catch (Exception ex)
         {
+            if (activeNameEditor == null) { await Safe(() => Task.FromException(ex)); return; }
             if (activeNameError != null) { activeNameError.Text = Friendly(ex); activeNameError.Visibility = Visibility.Visible; }
             if (activeNameEditor != null) { activeNameEditor.IsEnabled = true; activeNameEditor.Focus(FocusState.Programmatic); }
         }

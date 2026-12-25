@@ -59,9 +59,14 @@ public sealed partial class MainWindow
         semesters.SelectionChanged += async (_, _) => {
             if (loading || busy || semesterReordering) return;
             CancelInlineEdit(); var ticket = BeginNavigation(); page = PageKind.Browser;
-            semester = semesters.SelectedItem as string; ws.Settings.Semester = semester; ws.Save();
+            semester = semesters.SelectedItem as string; ws.Settings.Semester = semester;
             current = course = null; ResetSearchForNavigation(); nav.Reset();
-            await Safe(async () => { await Refresh(); if (ticket == navigationVersion && !closed) motion.Entrance(body, 8, MotionService.SemesterDuration); });
+            await Safe(async () => {
+                await Refresh();
+                if (ticket != navigationVersion || closed || busy) return;
+                motion.Entrance(body, 5, MotionService.SemesterDuration);
+                ws.Save();
+            });
         };
         var section = new Grid { Margin = new Thickness(0, 0, 0, 6) };
         section.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) }); section.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -80,6 +85,7 @@ public sealed partial class MainWindow
         BuildCompactSidebar();
         var splitter = new Thumb { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
         AutomationProperties.SetName(splitter, "调整侧栏宽度");
+        ToolTipService.SetToolTip(splitter, "拖动调整边栏宽度，双击还原");
         splitter.DoubleTapped += (_, e) => {
             if (!sidebarOpen || busy || semesterReordering) return;
             e.Handled = true;
@@ -121,6 +127,12 @@ public sealed partial class MainWindow
         operationHost.VerticalAlignment = VerticalAlignment.Bottom;
         operationHost.Margin = new Thickness(16); operationHost.Width = 360;
         Grid.SetRow(operationHost, 1); root.Children.Add(operationHost);
+        operationDelay.Tick += (_, _) => {
+            operationDelay.Stop();
+            if (!busy || closed || activeProgress == null) return;
+            operationHost.Visibility = Visibility.Visible;
+            motion.Entrance(operationHost, 5, 135);
+        };
         progressTimer.Tick += (_, _) => RenderProgress();
         emptyGlyph.IsHitTestVisible = emptyTitle.IsHitTestVisible = false;
         emptyState.Children.Add(emptyGlyph);
@@ -145,24 +157,24 @@ public sealed partial class MainWindow
                 AttachCardMotion(e.ItemContainer);
             }
         };
-        overview.ItemClick += (_, e) => { if (e.ClickedItem is CourseCard c) _ = Safe(() => Navigate(c.Path)); };
+        overview.ItemClick += (_, e) => { if (viewReady && page == PageKind.Browser && e.ClickedItem is CourseCard c) _ = Safe(() => Navigate(c.Path)); };
         overview.RightTapped += OverviewContext;
         files.DoubleTapped += (_, e) => {
             if (editingPath != null || loadCts != null || !viewReady) return;
             for (var node = e.OriginalSource as DependencyObject; node != null && node != files;
                  node = VisualTreeHelper.GetParent(node))
             {
-                if (node is not ListViewItem) continue;
+                if (node is not ListViewItem { Content: CourseOrganizer.Core.Entry clicked }) continue;
                 e.Handled = true;
-                _ = Safe(OpenSelected);
+                _ = Safe(() => OpenEntry(clicked));
                 break;
             }
         };
-        files.SelectionChanged += (_, _) => { if (loadCts == null) { UpdateStatus(); UpdateCommands(); } };
+        files.SelectionChanged += (_, _) => { if (page == PageKind.Browser && viewReady && loadCts == null) { UpdateStatus(); UpdateCommands(); } };
         files.RightTapped += FileContext; files.DragLeave += (_, _) => HighlightFileDrop(null); files.DragItemsStarting += DragStart;
-        files.DragItemsCompleted += (_, _) => EndDragFeedback(); files.DragOver += FileDragOver; files.Drop += FileDrop;
+        files.DragItemsCompleted += (_, _) => { EndDragFeedback(); ResumeWorkspaceRefresh(); }; files.DragOver += FileDragOver; files.Drop += FileDrop;
         root.DragLeave += (_, _) => ClearDropHighlights();
-        root.PointerCanceled += (_, _) => EndDragFeedback();
+        root.PointerCanceled += (_, _) => ClearDropHighlights();
         crumbs.ItemClicked += (sender, e) => { if (e.Index < crumbPaths.Count) _ = Safe(() => Navigate(crumbPaths[e.Index])); };
         search.TextCompositionStarted += (_, _) => composingSearch = true;
         search.TextCompositionEnded += (_, _) => { composingSearch = false; ScheduleSearch(); };
@@ -196,6 +208,7 @@ public sealed partial class MainWindow
         var address = new Border { Style = Ui.Style("ContentSurfaceStyle"), Padding = new Thickness(8, 0, 8, 0), Child = crumbs, MinWidth = 80 };
         Grid.SetColumn(address, 1); addressRow.Children.Add(address);
         search.VerticalAlignment = VerticalAlignment.Center;
+        ToolTipService.SetToolTip(search, "搜索  Ctrl+F · 清除  Esc");
         search.PlaceholderText = "搜索课程、老师、文件";
         AutomationProperties.SetName(search, "搜索课程、老师、文件");
         var searchGroup = new Grid { ColumnSpacing = 4 };
@@ -263,12 +276,17 @@ public sealed partial class MainWindow
     void UpdateCommands()
     {
         if (undoButton == null) return;
-        undoButton.IsEnabled = !busy && engine.UndoCount > 0;
+        undoButton.IsEnabled = !busy && editingPath == null && engine.UndoCount > 0;
         search.IsEnabled = !busy;
+        sidebarHost.IsHitTestVisible = !busy;
+        crumbs.IsEnabled = !busy;
+        overview.IsEnabled = !busy;
+        files.CanDragItems = !busy && editingPath == null;
+        detailHeader.IsHitTestVisible = !busy && editingPath == null && loadCts == null;
         managementHost.IsEnabled = !busy;
         var browsing = page == PageKind.Browser;
         bool showFiles = browsing && (current != null || IsSearching);
-        bool ready = showFiles && !busy && loadCts == null && viewReady;
+        bool ready = showFiles && !busy && loadCts == null && viewReady && editingPath == null;
         var inFolder = ready && current != null && !IsSearching;
         int n = ready ? files.SelectedItems.Count : 0;
         fileTools.Visibility = showFiles ? Visibility.Visible : Visibility.Collapsed;
@@ -279,24 +297,26 @@ public sealed partial class MainWindow
         UpdateEmptyState();
         newFolderButton.IsEnabled = inFolder;
         pasteButton.IsEnabled = inFolder && clipboard.Length > 0;
-        copyButton.IsEnabled = cutButton.IsEnabled = deleteButton.IsEnabled = !busy && n > 0 && page == PageKind.Browser;
+        deleteButton.IsEnabled = n > 0;
+        copyButton.IsEnabled = cutButton.IsEnabled = n > 0 &&
+            (!IsSearching || !files.SelectedItems.OfType<CourseOrganizer.Core.Entry>().Any(x => x.IsCourse));
         renameButton.IsEnabled = !busy && n == 1 && page == PageKind.Browser;
         backButton.IsEnabled = !busy && nav.CanBack; forwardButton.IsEnabled = !busy && nav.CanForward; refreshButton.IsEnabled = searchFilterButton.IsEnabled = !busy;
     }
     void FillSortMenu(IList<MenuFlyoutItemBase> items)
     {
-        var choices = new List<ToggleMenuFlyoutItem>();
         foreach (var key in detailNames)
         {
             var item = new ToggleMenuFlyoutItem { Text = key, IsChecked = sort == key };
-            item.Click += (_, _) => { sort = key; foreach (var x in choices) x.IsChecked = x == item; RenderEntries(); };
-            choices.Add(item); items.Add(item);
+            item.Click += (_, _) => ChangeSort(key, descending);
+            items.Add(item);
         }
         items.Add(new MenuFlyoutSeparator());
-        var asc = new ToggleMenuFlyoutItem { Text = "升序", IsChecked = !descending };
-        var desc = new ToggleMenuFlyoutItem { Text = "降序", IsChecked = descending };
-        asc.Click += (_, _) => { descending = false; asc.IsChecked = true; desc.IsChecked = false; RenderEntries(); };
-        desc.Click += (_, _) => { descending = true; asc.IsChecked = false; desc.IsChecked = true; RenderEntries(); };
-        items.Add(asc); items.Add(desc);
+        foreach (bool reverse in new[] { false, true })
+        {
+            var item = new ToggleMenuFlyoutItem { Text = reverse ? "降序" : "升序", IsChecked = reverse == descending };
+            item.Click += (_, _) => ChangeSort(sort, reverse);
+            items.Add(item);
+        }
     }
 }

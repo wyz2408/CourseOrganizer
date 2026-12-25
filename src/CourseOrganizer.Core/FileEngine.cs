@@ -217,10 +217,13 @@ public sealed class FileEngine(Workspace workspace)
                     throw new IOException("不能导入应用数据、回收站或其父目录。");
                 var destination =
                     ws.Guard.Check(Path.Combine(targetDirectory, PathGuard.Name(Path.GetFileName(source))));
-                if (source.Equals(destination, StringComparison.OrdinalIgnoreCase))
+                if (source.Equals(destination, StringComparison.OrdinalIgnoreCase) &&
+                    (move || conflict != ConflictChoice.KeepBoth))
                     throw new IOException("源和目标相同。");
                 if (PathGuard.Exists(destination))
                 {
+                    if (conflict == ConflictChoice.Replace && PathGuard.Under(source, destination))
+                        throw new IOException("不能用子项目替换它的上级目录。请选择保留两份。");
                     if (conflict == ConflictChoice.Skip)
                         return null;
                     if (conflict == ConflictChoice.KeepBoth)

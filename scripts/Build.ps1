@@ -7,8 +7,8 @@ New-Item -ItemType Directory -Path artifacts -Force | Out-Null
 & dotnet --info | Out-File artifacts/build-environment.txt
 & dotnet run --project tests/CourseOrganizer.Tests -c $Configuration 2>&1 | Tee-Object artifacts/core-tests.txt
 if ($LASTEXITCODE -ne 0) { throw '核心测试未通过，停止构建。' }
-& dotnet build src/CourseOrganizer.App/CourseOrganizer.App.csproj -c $Configuration -p:Platform=x64 -bl:artifacts/build.binlog
-if ($LASTEXITCODE -ne 0) { throw 'WinUI 编译失败，请查看 artifacts/build.binlog。' }
+& dotnet build src/CourseOrganizer.App/CourseOrganizer.App.csproj -c $Configuration -p:Platform=x64 -bl:artifacts/build.binlog "-flp:logfile=artifacts/build.log;verbosity=normal;encoding=UTF-8"
+if ($LASTEXITCODE -ne 0) { throw 'WinUI 编译失败，请查看 artifacts/build.log 中的首条错误。' }
 if ($Publish) {
  $output=Join-Path (Get-Location) ('artifacts/publish-'+(Get-Date -Format 'yyyyMMdd-HHmmss'))
  & dotnet publish src/CourseOrganizer.App/CourseOrganizer.App.csproj -c $Configuration -r win-x64 --self-contained true -p:Platform=x64 -o $output

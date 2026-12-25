@@ -17,6 +17,8 @@ public sealed partial class MainWindow
         semesterEditor.Visibility = Visibility.Collapsed;
         motion.CancelConnected();
         motion.Stop(body, true);
+        motion.Stop(managementHost, true);
+        EndDragFeedback();
         return ++navigationVersion;
     }
     void ResetSearchForNavigation()
@@ -31,7 +33,7 @@ public sealed partial class MainWindow
         if (animatedCards.TryGetValue(container, out _))
             return;
         animatedCards.Add(container, new object());
-        if (container is Control rounded) { Ui.RoundItem(rounded); rounded.Loaded += (_, _) => Ui.RoundItem(rounded); }
+        if (container is Control rounded) Ui.RoundItem(rounded);
         if (container is Control pressedControl) Ui.AttachPressFeedback(pressedControl);
         // Keep the colored outline aligned with the native background and clipping bounds.
         // Native hover/press states and opacity feedback provide feedback without translating it.
@@ -54,8 +56,7 @@ public sealed partial class MainWindow
     }
     void SetHeaderIcon()
     {
-        heroIcon.Visibility = course == null || IsSearching ? Visibility.Collapsed
-                                                                                        : Visibility.Visible;
+        heroIcon.Visibility = course == null || IsSearching ? Visibility.Collapsed : Visibility.Visible;
         if (course != null)
         {
             var style = ws.Style(course);
@@ -65,8 +66,12 @@ public sealed partial class MainWindow
     }
     void CompleteNavigationMotion(long ticket, string? sharedPath, bool returning, bool shared)
     {
-        if (closed || ticket != navigationVersion)
+        if (closed || ticket != navigationVersion) return;
+        if (!viewReady || loadCts != null || IsSearching)
+        {
+            motion.CancelConnected();
             return;
+        }
         if (!shared || !returning)
             motion.Entrance(body);
         else
@@ -81,7 +86,7 @@ public sealed partial class MainWindow
                 if (overview.ContainerFromItem(card) is
                     ContentControl { ContentTemplateRoot : FrameworkElement content })
                 {
-                    motion.Entrance(content);
+                    motion.Entrance(content, 3, 130 + animated * 5);
                     if (++animated == 12)
                         break;
                 }
@@ -107,6 +112,9 @@ public sealed partial class MainWindow
     }
     void EndDragFeedback()
     {
+        dragId = null;
+        dragSources.Clear();
+        dragParents.Clear();
         draggedPaths = [];
         ClearDropHighlights();
     }

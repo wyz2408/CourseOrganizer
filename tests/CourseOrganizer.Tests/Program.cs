@@ -321,6 +321,36 @@ try
         Check(canceled && await File.ReadAllTextAsync(destination) == "原有文件");
         Check(!Directory.EnumerateFiles(root, ".course-export-*.tmp").Any());
     });
+    await Test("同目录复制生成副本，撤销只撤销副本", async () => {
+        var original = Path.Combine(c, "复习笔记.txt");
+        await File.WriteAllTextAsync(original, "原件");
+        var duplicate = await engine.Transfer(original, c, false, ConflictChoice.KeepBoth, null, default);
+        Check(duplicate == Path.Combine(c, "复习笔记 (2).txt"));
+        Check(await File.ReadAllTextAsync(duplicate!) == "原件");
+        await engine.Undo();
+        Check(!File.Exists(duplicate) && await File.ReadAllTextAsync(original) == "原件");
+    });
+    await Test("拒绝用同名子项目覆盖祖先目录", async () => {
+        var parent = Directory.CreateDirectory(Path.Combine(c, "讲义")).FullName;
+        var child = Directory.CreateDirectory(Path.Combine(parent, "讲义")).FullName;
+        var note = Path.Combine(child, "笔记.txt");
+        await File.WriteAllTextAsync(note, "保留");
+        await Throws(() => engine.Transfer(child, c, true, ConflictChoice.Replace, null, default));
+        Check(await File.ReadAllTextAsync(note) == "保留");
+    });
+    await Test("限定学期搜索课程、教师和文件，排除学期根目录", () => {
+        var term = Directory.CreateDirectory(Path.Combine(ws.Courses, "搜索测试")).FullName;
+        var path = Directory.CreateDirectory(Path.Combine(term, "电路")).FullName;
+        ws.Style(path, new CourseStyle(Teacher: "王老师"));
+        File.WriteAllText(Path.Combine(path, "习题.PDF"), "题目");
+        File.WriteAllText(Path.Combine(c, "习题.PDF"), "其他学期");
+        List<Entry> Find(string query, string type = "") =>
+            UnifiedSearch.Run(ws, ws.Courses, query, type, "搜索测试", ws.Settings.Styles, default).Entries;
+        Check(Find("王老师") is [{ IsCourse: true, Name: "电路" }]);
+        Check(Find("习题", "pdf") is [{ Name: "习题.PDF", Course: "电路" }]);
+        Check(Find("搜索测试").Count == 0);
+        return Task.CompletedTask;
+    });
     await Test("导航后退前进", () =>
                                {
                                    var n = new NavigationService();

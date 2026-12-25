@@ -62,7 +62,7 @@ public sealed partial class MainWindow
                 MinHeight = 32, Height = 32, Padding = new Thickness(0),
                 VerticalAlignment = VerticalAlignment.Center, IsChecked = selectedTheme == choice.Item2 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(option, choice.Item1);
-            var row = new Grid { ColumnSpacing = 8, MinHeight = 32,
+            var row = new Grid { ColumnSpacing = 8, MinHeight = 36, Padding = new Thickness(6, 0, 6, 0), CornerRadius = new CornerRadius(6),
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -73,6 +73,12 @@ public sealed partial class MainWindow
             label.VerticalAlignment = VerticalAlignment.Center;
             row.Children.Add(option); Grid.SetColumn(icon, 1); row.Children.Add(icon);
             Grid.SetColumn(label, 2); row.Children.Add(label);
+            var tint = new Border { Style = Ui.Style("SelectedSurfaceStyle"), Opacity = 0 };
+            Grid.SetColumnSpan(tint, 3);
+            row.Children.Insert(0, tint);
+            row.PointerEntered += (_, _) => motion.Fade(tint, 1);
+            row.PointerExited += (_, _) => motion.Fade(tint, 0);
+            row.Unloaded += (_, _) => motion.Fade(tint, 0, false);
             row.Tapped += (_, _) => option.IsChecked = true;
             options.Add((option, choice.Item2, row)); Grid.SetColumn(row, themeColumn++); themes.Children.Add(row);
             option.Checked += (_, _) => {
@@ -82,6 +88,8 @@ public sealed partial class MainWindow
                     try {
                         ws.Settings.Theme = choice.Item2; ApplyTheme(); ws.Save();
                         schedule.Visibility = choice.Item2 == "Scheduled" ? Visibility.Visible : Visibility.Collapsed;
+                        if (schedule.Visibility == Visibility.Visible) motion.Entrance(schedule, 3, 140);
+                        else motion.Stop(schedule, true);
                     }
                     catch {
                         ws.Settings.Theme = previous; ApplyTheme(); synchronizing = true;
@@ -122,7 +130,7 @@ public sealed partial class MainWindow
         about.RowDefinitions.Add(new() { Height = GridLength.Auto }); about.RowDefinitions.Add(new() { Height = GridLength.Auto });
         var versionHeading = Ui.Text("软件版本", 16); var authorHeading = Ui.Text("软件作者", 16);
         versionHeading.FontWeight = authorHeading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-        var version = Ui.Text("V0.3.4"); var author = Ui.Text("2408_nb & 香草馨元");
+        var version = Ui.Text($"V{typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}"); var author = Ui.Text("2408_nb & 香草馨元");
         versionHeading.VerticalAlignment = authorHeading.VerticalAlignment = VerticalAlignment.Center;
         version.VerticalAlignment = author.VerticalAlignment = VerticalAlignment.Center;
         about.Children.Add(versionHeading); Grid.SetColumn(version, 1); about.Children.Add(version);

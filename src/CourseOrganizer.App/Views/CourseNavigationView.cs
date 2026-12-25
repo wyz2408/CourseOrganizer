@@ -16,6 +16,7 @@ public sealed class CourseNavigationView : StackPanel
                                         ItemContainerStyle = Ui.Style("NavigationListItemStyle") };
     readonly Dictionary<string, NavigationItemView> folderViews = new(StringComparer.OrdinalIgnoreCase);
     readonly FontIcon chevron = new() { Glyph = "\uE76C", FontSize = 12 };
+    readonly RotateTransform turn = new();
     readonly Button arrow;
     bool open;
     string[] folderOrder = [];
@@ -36,6 +37,8 @@ public sealed class CourseNavigationView : StackPanel
                                                 SetExpanded(!open, true);
                                                 expansionChanged(open);
                                             });
+        chevron.RenderTransformOrigin = new Point(.5, .5);
+        chevron.RenderTransform = turn;
         arrow.Content = chevron;
         arrow.Style = Ui.Style("IconButtonStyle");
         arrow.Width = arrow.MinWidth = 28;
@@ -74,6 +77,12 @@ public sealed class CourseNavigationView : StackPanel
             // A watcher update may change height. Settle it without restarting the expansion animation.
             SetExpanded(open, false);
         }
+        arrow.IsEnabled = paths.Length > 0;
+        chevron.Opacity = arrow.IsEnabled ? 1 : .3;
+        SelectFolder(current);
+    }
+    public void SelectFolder(string? current)
+    {
         foreach (var (path, view) in folderViews)
             view.Select(current == path ||
                         current != null && CourseOrganizer.Core.PathGuard.Under(current, path));
@@ -81,7 +90,7 @@ public sealed class CourseNavigationView : StackPanel
     void SetExpanded(bool value, bool animate)
     {
         open = value;
-        chevron.Glyph = open ? "\uE70D" : "\uE76C";
+        motion.Rotate(chevron, turn, open ? 90 : 0, animate);
         AutomationProperties.SetName(arrow, open ? "收起课程文件夹" : "展开课程文件夹");
         ToolTipService.SetToolTip(arrow, open ? "收起文件夹" : "展开文件夹");
         var height = Math.Min(220, folders.Items.Count * 40d);
@@ -104,6 +113,7 @@ public sealed class CourseNavigationView : StackPanel
     public void Release()
     {
         motion.Stop(clipHost);
+        motion.Stop(chevron);
         Header.Release();
         foreach (var view in folderViews.Values)
             view.Release();

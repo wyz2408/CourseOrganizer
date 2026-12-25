@@ -5,6 +5,15 @@ using Microsoft.UI.Xaml.Controls;
 namespace CourseOrganizer.App;
 public sealed partial class MainWindow
 {
+    void SelectCourseNavigation()
+    {
+        foreach (var view in courseViews.Values)
+        {
+            view.Header.Select(page == PageKind.Browser && course == view.Path);
+            view.SelectFolder(page == PageKind.Browser ? current : null);
+        }
+    }
+
     void SyncCourseNavigation(string[] paths, Dictionary<string, string[]> folders)
     {
         foreach (var removed in courseViews.Keys.Except(paths, StringComparer.OrdinalIgnoreCase).ToArray())
@@ -53,7 +62,7 @@ public sealed partial class MainWindow
                                  AttachDrop(item, folder);
                                  return item;
                              },
-                             current);
+                             page == PageKind.Browser ? current : null);
             int oldIndex = courseNav.Items.IndexOf(view);
             if (oldIndex != index)
             {

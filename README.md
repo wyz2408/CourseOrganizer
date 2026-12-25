@@ -1,8 +1,15 @@
-# 课程文件整理 V0.3.4
+# 课程文件整理 V0.3.5
 
 Windows 11 / WinUI 3 桌面应用。作者：2408_nb & 香草馨元。
 
-此工程基于 V0.3.3 整合修订版，包含既有补丁及本次 13 项调整。无需再叠加旧补丁。本包是完整源码，不包含已编译的 EXE 或用户资料。
+本版沿用原有布局和 Data 结构。完整源码不包含已编译的 EXE 或个人资料。
+
+## V0.3.5 更新
+
+- 同学期目录切换复用课程导航，大列表后台排序；编辑、输入法组字和拖放期间推迟外部刷新。
+- 拖放显示目标名称；同目录复制保留副本，阻止覆盖上级目录；搜索结果不再把学期当作文件夹。
+- 课程图标增加浅色底，保留主题色细描边；排序列加粗，侧栏箭头旋转，短操作不闪现进度卡。
+- 选中学期后按 F2 重命名、Delete 删除，编辑时按 Esc 取消。
 
 ## 打开与运行
 
@@ -39,7 +46,7 @@ Windows 11 / WinUI 3 桌面应用。作者：2408_nb & 香草馨元。
 - `src/CourseOrganizer.Core`：文件操作、资料配置、搜索及安全逻辑。
 - `tests/CourseOrganizer.Tests`：原有核心测试，保留供 Windows 环境执行。
 - `scripts/Build.ps1`、`scripts/Publish.cmd`：Windows 构建与发布入口，先执行核心测试，失败则停止。
-- `docs/V0.3.4更新日志.md`：本次合并内容与具体修正。
+- `docs/V0.3.4更新日志.md`：上一版的合并记录。
 - `docs/Windows验收清单.md`：尚需实机核对的场景。
 
 在 Windows 工程根目录发布：
@@ -52,8 +59,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build.ps1 -Publish
 
 ## 验证边界
 
-可执行 `python3 scripts/check_v034.py`，检查 C# 语法、XML/XAML、项目及资源引用，并对比文件核心服务安全基线。报告为 `docs/static-check.json` 和 `docs/v034-static-audit.json`。
+在 Windows 工程根目录执行以下命令，运行核心测试并生成 Debug / x64 程序：
 
-新增 ZIP 内容完整性/取消保护及定时主题边界测试，保留既有测试；没有执行 Windows/.NET 编译、核心运行测试、GUI、DPI 或性能实测。静态检查不能证明 COM 异常在用户电脑上已经消失，不能保证没有剩余 bug。
+```powershell
+powershell -NoProfile -File .\scripts\Build.ps1 -Configuration Debug
+```
+
+若 VS 提示找不到 EXE，先查看生成输出中的第一条错误。脚本将核心测试输出写入 artifacts/core-tests.txt，进入 WinUI 构建后另写 artifacts/build.log。
+
+可执行 `python scripts/static_check.py` 检查 XML、项目引用和可用的 C# 语法解析。旧的 check_v034.py 只用于 0.3.4 对照，强制要求旧版号及旧文件哈希。本次调整了 FileEngine、UnifiedSearch 和 Workspace，保留原历史基线供复核。
+
+Windows 实机需确认：快速切换课程并搜索、切换输入法、拖动至首位、重命名中外部增删、同目录复制后撤销、深浅色及 125% / 150% 缩放、关闭系统动画。
 
 已知边界：暂不支持仅改变大小写的重命名；文件图标为内置类型标识，不是系统 Shell 缩略图。数据结构保持原样。

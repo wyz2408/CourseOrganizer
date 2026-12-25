@@ -8,7 +8,7 @@ namespace CourseOrganizer.App.Services;
 /// <summary>One replaceable animation per element. File operations never await motion.</summary>
 public sealed class MotionService : IDisposable
 {
-    public const int Quick = 120, NavigateDuration = 160, ExpandDuration = 180, SemesterDuration = 220;
+    public const int Quick = 110, NavigateDuration = 155, ExpandDuration = 165, SemesterDuration = 180;
     readonly DispatcherQueue dispatcher;
     readonly UISettings system = new();
     readonly Dictionary<FrameworkElement, Running> running = new();
@@ -17,12 +17,26 @@ public sealed class MotionService : IDisposable
     bool disposed;
     long connectedGeneration;
     record Running(Storyboard Story, Action Settle, EventHandler<object> Completed);
-    public bool Enabled => !disposed && system.AnimationsEnabled;
+    bool watching;
+    public bool Enabled
+    {
+        get
+        {
+            if (disposed) return false;
+            try { return system.AnimationsEnabled; }
+            catch (System.Runtime.InteropServices.COMException) { return false; }
+        }
+    }
 
     public MotionService(DispatcherQueue dispatcher)
     {
         this.dispatcher = dispatcher;
-        system.AnimationsEnabledChanged += AnimationsChanged;
+        try
+        {
+            system.AnimationsEnabledChanged += AnimationsChanged;
+            watching = true;
+        }
+        catch (System.Runtime.InteropServices.COMException) { /* Read the setting on each transition. */ }
     }
     void AnimationsChanged(UISettings sender, UISettingsAnimationsEnabledChangedEventArgs args) =>
         dispatcher.TryEnqueue(() =>
@@ -85,7 +99,7 @@ public sealed class MotionService : IDisposable
         Storyboard.SetTargetProperty(animation, property);
         return animation;
     }
-    public void Entrance(FrameworkElement element, double distance = 6, int duration = NavigateDuration)
+    public void Entrance(FrameworkElement element, double distance = 4, int duration = NavigateDuration)
     {
         Stop(element);
         var transform = element.RenderTransform as TranslateTransform ?? new TranslateTransform();
@@ -93,7 +107,7 @@ public sealed class MotionService : IDisposable
         element.Opacity = 1;
         transform.Y = 0;
         var story = new Storyboard();
-        story.Children.Add(Track(element, "Opacity", .45, 1, duration));
+        story.Children.Add(Track(element, "Opacity", .72, 1, duration));
         story.Children.Add(Track(transform, "Y", distance, 0, duration));
         Start(element, story,
               () =>
@@ -102,6 +116,17 @@ public sealed class MotionService : IDisposable
                   transform.Y = 0;
               });
     }
+    public void Rotate(FrameworkElement element, RotateTransform turn, double angle, bool animate)
+    {
+        var from = turn.Angle;
+        Stop(element);
+        turn.Angle = angle;
+        if (!animate || !Enabled || from == angle) return;
+        var story = new Storyboard();
+        story.Children.Add(Track(turn, "Angle", from, angle, ExpandDuration));
+        Start(element, story, () => turn.Angle = angle);
+    }
+
     public void Fade(FrameworkElement element, double target, bool animate = true)
     {
         var from = element.Opacity;
@@ -132,7 +157,10 @@ public sealed class MotionService : IDisposable
         cancelLayout?.Invoke();
         cancelLayout = null;
         foreach (var animation in connections)
-            animation.Cancel();
+        {
+            try { animation.Cancel(); }
+            catch (System.Runtime.InteropServices.COMException) { }
+        }
         connections.Clear();
     }
     public bool PrepareConnected(string key, UIElement? source)
@@ -197,17 +225,17 @@ public sealed class MotionService : IDisposable
             if (icon is not FrameworkElement { ActualWidth : > 0, ActualHeight : > 0, IsLoaded : true })
                 return false;
             Detach();
-            var service = ConnectedAnimationService.GetForCurrentView();
-            var iconAnimation = service.GetAnimation("CourseIcon");
-            var titleAnimation = service.GetAnimation("CourseTitle");
             try
             {
+                var service = ConnectedAnimationService.GetForCurrentView();
+                var iconAnimation = service.GetAnimation("CourseIcon");
+                var titleAnimation = service.GetAnimation("CourseTitle");
                 if (iconAnimation != null && !iconAnimation.TryStart(icon))
                     iconAnimation.Cancel();
                 if (titleAnimation != null && (title == null || !titleAnimation.TryStart(title)))
                     titleAnimation.Cancel();
             }
-            catch (System.Runtime.InteropServices.COMException)
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ArgumentException or InvalidOperationException)
             {
                 CancelConnected();
             }
@@ -242,7 +270,11 @@ public sealed class MotionService : IDisposable
         if (disposed)
             return;
         disposed = true;
-        system.AnimationsEnabledChanged -= AnimationsChanged;
+        if (watching)
+        {
+            try { system.AnimationsEnabledChanged -= AnimationsChanged; }
+            catch (System.Runtime.InteropServices.COMException) { }
+        }
         SettleAll();
     }
 }
