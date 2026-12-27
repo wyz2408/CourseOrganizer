@@ -80,7 +80,10 @@ public sealed partial class MainWindow
             grid.ColumnDefinitions[i].Width = i == 0 ? new GridLength(1, GridUnitType.Star)
                 : new GridLength(i < visibleColumns ? detailWidths[i] : 0);
         }
-        foreach (var cell in grid.Children)
+        foreach (var child in grid.Children)
+        {
+            if (child is not FrameworkElement cell) continue;
             cell.Visibility = Grid.GetColumn(cell) < visibleColumns ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 }
